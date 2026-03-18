@@ -12,9 +12,11 @@
   "app": {
     "windows": [
       {
-        "title": "linux-security-hub",
-        "width": 800,
-        "height": 600
+        "title": "Linux Security Center",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1280,
+        "minHeight": 800
       }
     ],
     "security": {
@@ -31,5 +33,22 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "shell": {
+      "open": true,
+      "sidecar": false,
+      "scope": [
+        { "name": "arp", "cmd": "arp", "args": true },
+        { "name": "ip", "cmd": "ip", "args": true },
+        { "name": "ss", "cmd": "ss", "args": true },
+        { "name": "ufw", "cmd": "ufw", "args": true },
+        { "name": "find", "cmd": "find", "args": true },
+        { "name": "clamscan", "cmd": "clamscan", "args": true },
+        { "name": "systemctl", "cmd": "systemctl", "args": true },
+        { "name": "nmcli", "cmd": "nmcli", "args": true },
+        { "name": "lastlog", "cmd": "lastlog", "args": true }
+      ]
+    }
   }
 }

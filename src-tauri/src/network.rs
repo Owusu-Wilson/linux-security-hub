@@ -1,0 +1,407 @@
+use crate::types::{ActiveConnection, DnsBlockEntry, FirewallStatus, NetworkDevice, NetworkInfo, OpenPort};
+use chrono::Utc;
+use std::fs;
+use std::process::Command;
+
+const LSC_MARKER: &str = "# lsc-managed";
+const HOSTS_PATH: &str = "/etc/hosts";
+
+// ── Network Devices ──────────────────────────────────────────────────────────
+
+/// Parse a single `arp -a` line, e.g.:
+///   gateway (192.168.1.1) at aa:bb:cc:dd:ee:ff [ether] on eth0
+fn parse_arp_line(line: &str) -> Option<NetworkDevice> {
+    // Extract IP between '(' and ')'
+    let ip_start = line.find('(')? + 1;
+    let ip_end = line.find(')')?;
+    let ip = line[ip_start..ip_end].trim().to_string();
+    if ip.is_empty() {
+        return None;
+    }
+
+    let hostname = line.split_whitespace().next().unwrap_or("").to_string();
+
+    // Extract MAC after " at "
+    let mac = if let Some(at_pos) = line.find(" at ") {
+        let after_at = line[at_pos + 4..].trim();
+        let mac_candidate = after_at.split_whitespace().next().unwrap_or("");
+        if mac_candidate.contains(':') {
+            Some(mac_candidate.to_string())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Some(NetworkDevice {
+        ip,
+        hostname,
+        mac_address: mac,
+    })
+}
+
+/// Parse a single `ip neigh` line, e.g.:
+///   192.168.1.1 dev eth0 lladdr aa:bb:cc:dd:ee:ff REACHABLE
+fn parse_ip_neigh_line(line: &str) -> Option<NetworkDevice> {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let ip = parts[0].to_string();
+    // Basic IP validation
+    if !ip.contains('.') && !ip.contains(':') {
+        return None;
+    }
+
+    // Find MAC via "lladdr" keyword
+    let mac = parts
+        .windows(2)
+        .find(|w| w[0] == "lladdr")
+        .map(|w| w[1].to_string());
+
+    Some(NetworkDevice {
+        ip,
+        hostname: String::new(),
+        mac_address: mac,
+    })
+}
+
+pub fn parse_arp_output(output: &str) -> Vec<NetworkDevice> {
+    output
+        .lines()
+        .filter_map(|line| parse_arp_line(line))
+        .collect()
+}
+
+pub fn parse_ip_neigh_output(output: &str) -> Vec<NetworkDevice> {
+    output
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|line| parse_ip_neigh_line(line))
+        .collect()
+}
+
+#[tauri::command]
+pub fn get_network_devices() -> Result<Vec<NetworkDevice>, String> {
+    let mut devices: Vec<NetworkDevice> = Vec::new();
+    let mut seen_ips = std::collections::HashSet::new();
+
+    // Run arp -a
+    match Command::new("arp").arg("-a").output() {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for dev in parse_arp_output(&stdout) {
+                if seen_ips.insert(dev.ip.clone()) {
+                    devices.push(dev);
+                }
+            }
+        }
+        Err(e) => {
+            return Err(format!("io_error:arp: {}", e));
+        }
+    }
+
+    // Run ip neigh
+    match Command::new("ip").arg("neigh").output() {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for dev in parse_ip_neigh_output(&stdout) {
+                if seen_ips.insert(dev.ip.clone()) {
+                    devices.push(dev);
+                }
+            }
+        }
+        Err(_) => {
+            // ip neigh is supplementary; ignore if unavailable
+        }
+    }
+
+    Ok(devices)
+}
+
+// ── Active Connections ───────────────────────────────────────────────────────
+
+/// Parse `ss -tunap` output.
+/// Columns: Netid  State  Recv-Q  Send-Q  Local  Peer  [Process]
+pub fn parse_ss_tunap_output(output: &str) -> Vec<ActiveConnection> {
+    let mut connections = Vec::new();
+
+    for line in output.lines() {
+        let line = line.trim();
+        if line.starts_with("Netid") || line.is_empty() {
+            continue;
+        }
+
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        // Need at least: Netid State Recv-Q Send-Q Local Peer
+        if parts.len() < 6 {
+            continue;
+        }
+
+        let protocol     = parts[0].to_string();
+        let state        = parts[1].to_string();
+        let local_address  = parts[4].to_string();
+        let remote_address = parts[5].to_string();
+        let process_name   = extract_process_name(line);
+
+        connections.push(ActiveConnection {
+            protocol,
+            local_address,
+            remote_address,
+            state,
+            process_name,
+        });
+    }
+
+    connections
+}
+
+fn extract_process_name(line: &str) -> String {
+    // Pattern: users:(("process_name",pid=...,fd=...))
+    // Find the opening quote after users:((
+    if let Some(pos) = line.find("users:((\"") {
+        let after = &line[pos + 9..];
+        if let Some(end) = after.find('"') {
+            return after[..end].to_string();
+        }
+    }
+    // Some versions omit the quotes: users:((name,pid=...))
+    if let Some(pos) = line.find("users:((") {
+        let after = &line[pos + 8..];
+        if let Some(end) = after.find(',') {
+            return after[..end].trim_matches('"').to_string();
+        }
+    }
+    String::new()
+}
+
+#[tauri::command]
+pub fn get_active_connections() -> Result<Vec<ActiveConnection>, String> {
+    let out = Command::new("ss")
+        .args(["-tunap"])
+        .output()
+        .map_err(|e| format!("io_error:ss: {}", e))?;
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Ok(parse_ss_tunap_output(&stdout))
+}
+
+// ── Open Ports ───────────────────────────────────────────────────────────────
+
+/// Parse `ss -tlnp` output.
+/// Columns: State  Recv-Q  Send-Q  Local  Peer  [Process]
+/// (no Netid column unlike -tunap)
+pub fn parse_ss_tlnp_output(output: &str) -> Vec<OpenPort> {
+    let mut ports = Vec::new();
+
+    for line in output.lines() {
+        let line = line.trim();
+        if line.starts_with("State") || line.starts_with("Netid") || line.is_empty() {
+            continue;
+        }
+
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        // Need at least: State Recv-Q Send-Q Local Peer
+        if parts.len() < 4 {
+            continue;
+        }
+
+        // Local address is at index 3
+        let local_address = parts[3];
+        let port_num = extract_port(local_address);
+        if port_num == 0 {
+            continue;
+        }
+
+        let process_name = extract_process_name(line);
+
+        ports.push(OpenPort {
+            port: port_num,
+            protocol: "tcp".to_string(),
+            process_name,
+        });
+    }
+
+    ports
+}
+
+fn extract_port(addr: &str) -> u16 {
+    // Handles "0.0.0.0:22", "[::]:22", "*:22"
+    if let Some(colon_pos) = addr.rfind(':') {
+        let port_str = &addr[colon_pos + 1..];
+        port_str.parse::<u16>().unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+#[tauri::command]
+pub fn get_open_ports() -> Result<Vec<OpenPort>, String> {
+    let out = Command::new("ss")
+        .args(["-tlnp"])
+        .output()
+        .map_err(|e| format!("io_error:ss: {}", e))?;
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Ok(parse_ss_tlnp_output(&stdout))
+}
+
+// ── Current Network Info ─────────────────────────────────────────────────────
+
+/// Classify an interface name by its prefix (kernel naming convention).
+fn classify_interface(name: &str) -> &'static str {
+    if name.starts_with("wlan") || name.starts_with("wlp") || name.starts_with("wlx") {
+        "wifi"
+    } else if name.starts_with("eth") || name.starts_with("enp") || name.starts_with("ens")
+        || name.starts_with("enx") || name.starts_with("eno")
+    {
+        "ethernet"
+    } else {
+        "other"
+    }
+}
+
+/// Returns info about the active network interface.
+/// Uses `ip route show default` to find the interface actually carrying
+/// default traffic, then reads its IP from `ip addr show <iface>`.
+#[tauri::command]
+pub fn get_network_info() -> Result<NetworkInfo, String> {
+    // Step 1: find the default-route interface — this is the active one.
+    let route_out = Command::new("ip")
+        .args(["route", "show", "default"])
+        .output()
+        .map_err(|e| format!("io_error:ip route: {}", e))?;
+
+    let route_str = String::from_utf8_lossy(&route_out.stdout);
+    // Line looks like: "default via 10.0.0.1 dev wlp2s0 proto dhcp ..."
+    let iface = route_str
+        .split_whitespace()
+        .skip_while(|&w| w != "dev")
+        .nth(1)
+        .ok_or_else(|| "no_default_route".to_string())?
+        .to_string();
+
+    // Step 2: get the IP address for that interface.
+    let addr_out = Command::new("ip")
+        .args(["addr", "show", &iface])
+        .output()
+        .map_err(|e| format!("io_error:ip addr: {}", e))?;
+
+    let addr_str = String::from_utf8_lossy(&addr_out.stdout);
+    let ip = addr_str
+        .lines()
+        .map(|l| l.trim())
+        .find(|l| l.starts_with("inet "))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .map(|a| a.split('/').next().unwrap_or(a).to_string())
+        .unwrap_or_default();
+
+    // Step 3: classify purely by interface name prefix.
+    let conn_type = classify_interface(&iface);
+
+    Ok(NetworkInfo {
+        interface_name: iface.clone(),
+        connection_type: conn_type.to_string(),
+        network_name: iface,
+        ip_address: ip,
+    })
+}
+
+// ── Firewall ─────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn toggle_firewall(enable: bool) -> Result<FirewallStatus, String> {
+    let arg = if enable { "enable" } else { "disable" };
+
+    let result = Command::new("ufw").arg(arg).output();
+
+    match result {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err("tool_unavailable:ufw".to_string())
+        }
+        Err(e) => Err(format!("io_error:ufw: {}", e)),
+        Ok(_) => Ok(FirewallStatus { enabled: enable }),
+    }
+}
+
+// ── DNS Block List ────────────────────────────────────────────────────────────
+
+fn read_hosts() -> Result<String, String> {
+    fs::read_to_string(HOSTS_PATH).map_err(|e| format!("io_error:hosts: {}", e))
+}
+
+fn write_hosts(content: &str) -> Result<(), String> {
+    fs::write(HOSTS_PATH, content).map_err(|e| format!("io_error:hosts: {}", e))
+}
+
+fn parse_dns_block_entries(content: &str) -> Vec<DnsBlockEntry> {
+    content
+        .lines()
+        .filter(|line| line.contains(LSC_MARKER))
+        .filter_map(|line| {
+            // Format: "0.0.0.0 <domain> # lsc-managed"
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() >= 2 {
+                Some(DnsBlockEntry {
+                    domain: parts[1].to_string(),
+                    added_at: String::new(), // timestamp not stored in hosts file
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn get_dns_block_list() -> Result<Vec<DnsBlockEntry>, String> {
+    let content = read_hosts()?;
+    Ok(parse_dns_block_entries(&content))
+}
+
+#[tauri::command]
+pub fn add_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, String> {
+    let mut content = read_hosts()?;
+
+    // Check if already present
+    let already_exists = content
+        .lines()
+        .any(|line| line.contains(LSC_MARKER) && line.split_whitespace().nth(1) == Some(&domain));
+
+    if !already_exists {
+        let timestamp = Utc::now().to_rfc3339();
+        let entry = format!("\n0.0.0.0 {} {} {}", domain, LSC_MARKER, timestamp);
+        content.push_str(&entry);
+        write_hosts(&content)?;
+    }
+
+    let updated = read_hosts()?;
+    Ok(parse_dns_block_entries(&updated))
+}
+
+#[tauri::command]
+pub fn remove_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, String> {
+    let content = read_hosts()?;
+
+    let new_content: String = content
+        .lines()
+        .filter(|line| {
+            // Keep lines that are NOT our managed entry for this domain
+            !(line.contains(LSC_MARKER) && line.split_whitespace().nth(1) == Some(domain.as_str()))
+        })
+        .collect::<Vec<&str>>()
+        .join("\n");
+
+    // Preserve trailing newline if original had one
+    let new_content = if content.ends_with('\n') {
+        format!("{}\n", new_content)
+    } else {
+        new_content
+    };
+
+    write_hosts(&new_content)?;
+
+    let updated = read_hosts()?;
+    Ok(parse_dns_block_entries(&updated))
+}

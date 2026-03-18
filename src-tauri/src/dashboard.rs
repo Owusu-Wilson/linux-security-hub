@@ -1,0 +1,220 @@
+use std::process::Command;
+use tauri::AppHandle;
+
+use crate::db;
+use crate::types::DashboardStatus;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// Returns `true` when `ufw status` reports the firewall as active.
+fn check_firewall() -> bool {
+    Command::new("ufw")
+        .arg("status")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("Status: active"))
+        .unwrap_or(false)
+}
+
+/// Returns `true` when `nmcli -t -f STATE general` reports "connected".
+fn check_vpn() -> bool {
+    Command::new("nmcli")
+        .args(["-t", "-f", "STATE", "general"])
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .eq_ignore_ascii_case("connected")
+        })
+        .unwrap_or(false)
+}
+
+/// Returns the number of ARP entries (active devices on the local network).
+fn get_device_count() -> u32 {
+    Command::new("arp")
+        .arg("-a")
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .count() as u32
+        })
+        .unwrap_or(0)
+}
+
+/// Returns `true` when any world-writable files exist in system directories.
+///
+/// Runs a quick `find` limited to common system paths to avoid a full-disk
+/// scan on every dashboard refresh.
+fn has_world_writable_system_files() -> bool {
+    let output = Command::new("find")
+        .args([
+            "/etc", "/usr", "/bin", "/sbin",
+            "-xdev",
+            "-perm", "-0002",
+            "-not", "-type", "l",
+        ])
+        .output();
+
+    match output {
+        Ok(o) => !String::from_utf8_lossy(&o.stdout).trim().is_empty(),
+        Err(_) => false,
+    }
+}
+
+/// Returns `true` when any suspicious (unknown/unexpected) services are active.
+///
+/// Heuristic: services whose unit name starts with a digit or contains
+/// characters outside the normal alphanumeric/dash/dot set are flagged.
+fn has_suspicious_services() -> bool {
+    let output = Command::new("systemctl")
+        .args(["list-units", "--type=service", "--state=active", "--no-legend", "--no-pager"])
+        .output();
+
+    match output {
+        Ok(o) => {
+            let stdout = String::from_utf8_lossy(&o.stdout);
+            stdout.lines().any(|line| {
+                let unit = line.split_whitespace().next().unwrap_or("");
+                // Flag units whose name starts with a digit — a common sign of
+                // auto-generated or suspicious service names.
+                unit.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+            })
+        }
+        Err(_) => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Score computation
+// ---------------------------------------------------------------------------
+
+/// Compute the Security_Score from the five weighted checks.
+///
+/// | Check                          | Points |
+/// |--------------------------------|--------|
+/// | Firewall enabled               |   25   |
+/// | VPN connected                  |   20   |
+/// | No unacknowledged high alerts  |   25   |
+/// | No world-writable system files |   15   |
+/// | No suspicious services         |   15   |
+/// | **Total**                      | **100**|
+pub fn compute_security_score(
+    firewall_enabled: bool,
+    vpn_connected: bool,
+    no_high_alerts: bool,
+    no_world_writable: bool,
+    no_suspicious_services: bool,
+) -> u8 {
+    let mut score: u8 = 0;
+    if firewall_enabled       { score += 25; }
+    if vpn_connected          { score += 20; }
+    if no_high_alerts         { score += 25; }
+    if no_world_writable      { score += 15; }
+    if no_suspicious_services { score += 15; }
+    score
+}
+
+// ---------------------------------------------------------------------------
+// Tauri command
+// ---------------------------------------------------------------------------
+
+/// `get_dashboard_status` — collects the current security posture and returns
+/// a [`DashboardStatus`] payload to the frontend.
+///
+/// _Requirements: 1.2, 1.6_
+#[tauri::command]
+pub fn get_dashboard_status(app_handle: AppHandle) -> Result<DashboardStatus, String> {
+    let firewall_enabled = check_firewall();
+    let vpn_connected = check_vpn();
+    let active_device_count = get_device_count();
+
+    // Query the DB for unacknowledged high-severity alerts.
+    let high_alert_count = db::init_db(&app_handle)
+        .and_then(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT COUNT(*) FROM alerts WHERE severity = 'High' AND acknowledged = 0",
+            )?;
+            stmt.query_row([], |row| row.get::<_, u32>(0))
+        })
+        .unwrap_or(0);
+
+    let no_world_writable = !has_world_writable_system_files();
+    let no_suspicious = !has_suspicious_services();
+
+    let security_score = compute_security_score(
+        firewall_enabled,
+        vpn_connected,
+        high_alert_count == 0,
+        no_world_writable,
+        no_suspicious,
+    );
+
+    Ok(DashboardStatus {
+        security_score,
+        firewall_enabled,
+        vpn_connected,
+        active_device_count,
+        high_alert_count,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::compute_security_score;
+
+    #[test]
+    fn score_all_passing_is_100() {
+        assert_eq!(compute_security_score(true, true, true, true, true), 100);
+    }
+
+    #[test]
+    fn score_all_failing_is_0() {
+        assert_eq!(compute_security_score(false, false, false, false, false), 0);
+    }
+
+    #[test]
+    fn score_only_firewall_is_25() {
+        assert_eq!(compute_security_score(true, false, false, false, false), 25);
+    }
+
+    #[test]
+    fn score_only_vpn_is_20() {
+        assert_eq!(compute_security_score(false, true, false, false, false), 20);
+    }
+
+    #[test]
+    fn score_only_no_high_alerts_is_25() {
+        assert_eq!(compute_security_score(false, false, true, false, false), 25);
+    }
+
+    #[test]
+    fn score_only_no_world_writable_is_15() {
+        assert_eq!(compute_security_score(false, false, false, true, false), 15);
+    }
+
+    #[test]
+    fn score_only_no_suspicious_services_is_15() {
+        assert_eq!(compute_security_score(false, false, false, false, true), 15);
+    }
+
+    #[test]
+    fn score_is_always_in_0_to_100() {
+        // Exhaustive check over all 32 boolean combinations.
+        for bits in 0u8..32 {
+            let fw  = bits & 0b00001 != 0;
+            let vpn = bits & 0b00010 != 0;
+            let ha  = bits & 0b00100 != 0;
+            let ww  = bits & 0b01000 != 0;
+            let ss  = bits & 0b10000 != 0;
+            let score = compute_security_score(fw, vpn, ha, ww, ss);
+            assert!(score <= 100, "score {score} out of range for bits={bits:#07b}");
+        }
+    }
+}

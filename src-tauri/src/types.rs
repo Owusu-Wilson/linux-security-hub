@@ -1,0 +1,189 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DashboardStatus {
+    pub security_score: u8,
+    pub firewall_enabled: bool,
+    pub vpn_connected: bool,
+    pub active_device_count: u32,
+    pub high_alert_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkInfo {
+    pub interface_name: String,
+    pub connection_type: String, // "wifi" | "ethernet" | "other"
+    pub network_name: String,
+    pub ip_address: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkDevice {
+    pub ip: String,
+    pub hostname: String,
+    pub mac_address: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActiveConnection {
+    pub protocol: String,
+    pub local_address: String,
+    pub remote_address: String,
+    pub state: String,
+    pub process_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenPort {
+    pub port: u16,
+    pub protocol: String,
+    pub process_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FirewallStatus {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DnsBlockEntry {
+    pub domain: String,
+    pub added_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanProgress {
+    pub scanned_files: u32,
+    pub current_file: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreatEntry {
+    pub file_path: String,
+    pub threat_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanResult {
+    pub scanned_count: u32,
+    pub threat_count: u32,
+    pub threats: Vec<ThreatEntry>,
+    pub completed_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuarantineEntry {
+    pub id: String,
+    pub original_path: String,
+    pub quarantined_at: String,
+    pub threat_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IntegrityCheckResult {
+    pub directory: String,
+    pub added_files: Vec<String>,
+    pub modified_files: Vec<String>,
+    pub deleted_files: Vec<String>,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemUser {
+    pub username: String,
+    pub uid: u32,
+    pub gid: u32,
+    pub home_dir: String,
+    pub shell: String,
+    pub is_admin: bool,
+    pub inactive: bool,
+    pub last_login: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RiskType {
+    WorldWritable,
+    Suid,
+    Sgid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermissionRisk {
+    pub path: String,
+    pub permissions: String,
+    pub risk_type: RiskType,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServiceInfo {
+    pub name: String,
+    pub description: String,
+    pub load_state: String,
+    pub active_state: String,
+    pub sub_state: String,
+    pub enabled_at_startup: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessInfo {
+    pub pid: u32,
+    pub name: String,
+    pub cpu_percent: f32,
+    pub memory_rss: u64,
+    pub cmdline: String,
+    pub suspicious: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VpnState {
+    Connected,
+    Disconnected,
+    Connecting,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VpnProfile {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub vpn_type: String,
+    pub state: VpnState,
+    pub auto_connect: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub enum Severity {
+    High,
+    Medium,
+    Info,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Alert {
+    pub id: String,
+    pub severity: Severity,
+    pub source_module: String,
+    pub description: String,
+    pub timestamp: String,
+    pub acknowledged: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogRecord {
+    pub id: String,
+    pub severity: Severity,
+    pub source_module: String,
+    pub description: String,
+    pub timestamp: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogFilters {
+    pub module: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub keyword: Option<String>,
+}

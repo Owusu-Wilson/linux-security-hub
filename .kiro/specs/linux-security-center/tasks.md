@@ -1,0 +1,272 @@
+# Implementation Plan: Linux Security Center
+
+## Overview
+
+Incremental implementation starting with the Tauri/Rust backend infrastructure and shared types, then building each security module (backend + frontend page) one at a time, and finishing with the app shell, routing, and global state wiring.
+
+## Tasks
+
+- [x] 1. Project setup and shared types
+  - Add dependencies to `Cargo.toml`: `rusqlite`, `uuid`, `chrono`, `serde`, `serde_json`, `proptest` (dev), `sha2`
+  - Add frontend dependencies to `package.json`: `react-router-dom`, `zustand`, `fast-check` (dev), `vitest` (dev), `@testing-library/react` (dev), `lucide-react`
+  - Add Tailwind CSS v4 via `@tailwindcss/vite` plugin
+  - Create `src/types/index.ts` with all TypeScript interfaces from the design document
+  - Create `src-tauri/src/types.rs` with all Rust structs (Serialize/Deserialize) mirroring the TypeScript types
+  - Configure Vite with `@vitejs/plugin-react` and Tailwind
+  - Update `tauri.conf.json`: set window size to 1280×800 minimum, add required shell permissions for `arp`, `ip`, `ss`, `ufw`, `find`, `clamscan`, `systemctl`, `nmcli`, `lastlog`
+  - _Requirements: 1.1, 9.1_
+
+- [ ] 2. Database and app data layer
+  - [x] 2.1 Create `src-tauri/src/db.rs` with SQLite initialization using `rusqlite`
+    - Implement `init_db(app_handle)` that creates the database at `~/.local/share/linux-security-center/lsc.db`
+    - Create `alerts` and `log_events` tables per the design schema
+    - Implement CRUD functions: `insert_alert`, `get_alerts_paginated`, `acknowledge_alert`, `insert_log_event`, `get_log_events_paginated`, `get_log_events_filtered`
+    - _Requirements: 7.4, 8.1_
+  - [ ]* 2.2 Write property test for alert persistence round-trip
+    - **Property 24: Alert persistence round-trip**
+    - **Validates: Requirements 7.4**
+  - [ ]* 2.3 Write property test for log pagination correctness
+    - **Property 28: Log pagination correctness**
+    - **Validates: Requirements 8.1**
+  - [ ]* 2.4 Write property test for log filter correctness
+    - **Property 29: Log filter correctness**
+    - **Validates: Requirements 8.2, 8.3, 8.4**
+
+- [ ] 3. App shell and navigation
+  - [x] 3.1 Replace `src/App.tsx` with the app shell layout
+    - Create `src/components/Shell.tsx` with two-panel layout: fixed left sidebar + scrollable content area + bottom status bar
+    - Create `src/components/Sidebar.tsx` with navigation items for all 8 pages, collapse logic at < 900px width
+    - Create `src/components/StatusBar.tsx` showing firewall, VPN, device count, threat count
+    - Set up `react-router-dom` with routes for all 8 pages (placeholder page components)
+    - Apply dark theme CSS custom properties: `--color-safe: #22c55e`, `--color-warning: #f97316`, `--color-danger: #ef4444`
+    - _Requirements: 9.1, 9.2, 9.3, 9.4_
+  - [ ]* 3.2 Write property test for sidebar collapse behavior
+    - **Property 32: Sidebar collapse at narrow width**
+    - **Validates: Requirements 9.3**
+  - [ ]* 3.3 Write example test for sidebar navigation items
+    - Render Shell and verify all 8 navigation items are present in the DOM
+    - Verify status bar is rendered on every route
+    - _Requirements: 9.1, 9.4_
+
+- [x] 4. Global state store
+  - Create `src/store/useSecurityStore.ts` with Zustand store
+  - Store fields: `dashboardStatus`, `errors` (map by module), `killSwitchEnabled`, `vpnConnected`, `firewallEnabled`, `highAlertCount`
+  - Create `src/hooks/useBackend.ts` with typed `invoke` wrappers for all Tauri commands
+  - Create `src/hooks/usePolling.ts` generic hook that calls a callback on an interval
+  - Register Tauri event listeners for `vpn_state_changed` and `new_alert` events in the store
+  - _Requirements: 1.6, 6.7, 7.7_
+
+- [ ] 5. Dashboard module
+  - [x] 5.1 Create `src-tauri/src/dashboard.rs`
+    - Implement `get_dashboard_status` command: run firewall check (`ufw status`), VPN check (`nmcli -t -f STATE general`), device count (`arp -a | wc -l`), high alert count from DB
+    - Compute Security_Score: firewall=25pts, VPN=20pts, no high alerts=25pts, no world-writable system files=15pts, no suspicious services=15pts
+    - _Requirements: 1.2, 1.6_
+  - [ ]* 5.2 Write property test for security score bounds
+    - **Property 1: Security score is always bounded**
+    - **Validates: Requirements 1.2**
+  - [x] 5.3 Create `src/pages/Dashboard.tsx`
+    - Create `src/components/ShieldIndicator.tsx`: SVG shield with green/orange/red fill based on score thresholds
+    - Create `src/components/ModuleCard.tsx`: icon + name + status + navigate-on-click
+    - Render shield, score percentage, and 5 module cards (Network, File, Users, Services, VPN)
+    - Poll `get_dashboard_status` every 30 seconds via `usePolling`
+    - _Requirements: 1.1, 1.3, 1.4, 1.5, 1.7_
+  - [ ]* 5.4 Write property test for shield state threshold mapping
+    - **Property 2: Shield state matches score threshold**
+    - **Validates: Requirements 1.3, 1.4, 1.5**
+  - [ ]* 5.5 Write example test for dashboard render
+    - Mock `get_dashboard_status` and verify shield, score, and all 5 module cards render
+    - _Requirements: 1.1_
+
+- [ ] 6. Network security module
+  - [x] 6.1 Create `src-tauri/src/network.rs`
+    - Implement `get_network_devices`: run `arp -a` and `ip neigh`, parse output into `Vec<NetworkDevice>`
+    - Implement `get_active_connections`: run `ss -tunap`, parse into `Vec<ActiveConnection>`
+    - Implement `get_open_ports`: run `ss -tlnp`, parse into `Vec<OpenPort>`
+    - Implement `toggle_firewall`: run `ufw enable/disable`, return `FirewallStatus`; return `Err("tool_unavailable:ufw")` if not found
+    - Implement `get_dns_block_list`, `add_dns_block_entry`, `remove_dns_block_entry`: read/write `/etc/hosts`
+    - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8_
+  - [ ]* 6.2 Write property test for ARP/IP neighbor parser
+    - **Property 4: ARP/IP neighbor output parser correctness**
+    - **Validates: Requirements 2.1**
+  - [ ]* 6.3 Write property test for active connections parser
+    - **Property 5: Active connections parser correctness**
+    - **Validates: Requirements 2.2**
+  - [ ]* 6.4 Write property test for open ports parser
+    - **Property 6: Open ports parser correctness**
+    - **Validates: Requirements 2.3**
+  - [ ]* 6.5 Write property test for DNS block list round-trip
+    - **Property 7: DNS block list round-trip**
+    - **Validates: Requirements 2.5, 2.6, 2.7**
+  - [x] 6.6 Create `src/pages/NetworkSecurity.tsx`
+    - Connected devices table (IP, hostname), active connections table, open ports table
+    - Firewall toggle switch, DNS block list with add/remove input
+    - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7_
+
+- [x] 7. Checkpoint — Ensure all tests pass
+  - Ensure all tests pass, ask the user if questions arise.
+
+- [ ] 8. File security module
+  - [ ] 8.1 Create `src-tauri/src/file_security.rs`
+    - Implement `start_file_scan`: spawn `clamscan --recursive <path>`, emit `scan_progress` events with `ScanProgress` payload as lines are read, emit `scan_complete` with `ScanResult` on finish; return `Err("tool_unavailable:clamscan")` if not found
+    - Implement `get_quarantine_list`: read `manifest.json` from Quarantine_Store, return `Vec<QuarantineEntry>`
+    - Implement `quarantine_file`: move file to Quarantine_Store, `chmod 000`, append to manifest, log event to DB
+    - Implement `restore_quarantine`: move file back, restore permissions, remove from manifest, log event to DB
+    - Implement `delete_quarantine`: delete file, remove from manifest, log event to DB
+    - Implement `set_integrity_baseline`: SHA-256 hash all files in directory, write to baseline JSON
+    - Implement `run_integrity_check`: recompute hashes, diff against baseline, log result to DB
+    - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8_
+  - [ ]* 8.2 Write property test for clamscan output parser
+    - **Property 8: Clamscan output parser correctness**
+    - **Validates: Requirements 3.1, 3.2**
+  - [ ]* 8.3 Write property test for quarantine round-trip
+    - **Property 9: Quarantine round-trip**
+    - **Validates: Requirements 3.3, 3.4**
+  - [ ]* 8.4 Write property test for quarantine delete removes manifest entry
+    - **Property 10: Quarantine delete removes manifest entry**
+    - **Validates: Requirements 3.5**
+  - [ ]* 8.5 Write property test for integrity baseline round-trip
+    - **Property 11: Integrity baseline round-trip (no changes)**
+    - **Validates: Requirements 3.6, 3.7**
+  - [ ]* 8.6 Write property test for integrity check detects modifications
+    - **Property 12: Integrity check detects modifications**
+    - **Validates: Requirements 3.7**
+  - [ ] 8.7 Create `src/pages/FileSecurity.tsx`
+    - Scan path input + scan button, progress bar (listening to `scan_progress` event), threats list
+    - Quarantine list table with restore/delete actions
+    - Integrity monitoring: directory input, set baseline button, run check button, diff results display
+    - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7_
+
+- [ ] 9. Users and permissions module
+  - [ ] 9.1 Create `src-tauri/src/users.rs`
+    - Implement `get_system_users`: parse `/etc/passwd` and `/etc/group`, run `lastlog`, return `Vec<SystemUser>` with `isAdmin` and `inactive` flags
+    - Implement `run_permission_audit`: run `find / -xdev -perm -0002 -not -type l` and `find / -xdev \( -perm -4000 -o -perm -2000 \)`, parse into `Vec<PermissionRisk>`; parse `/etc/sudoers` and `/etc/sudoers.d/` for sudo privileges; return partial result with error flag if permission denied
+    - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.5, 4.6_
+  - [ ]* 9.2 Write property test for /etc/passwd parser correctness
+    - **Property 13: /etc/passwd parser correctness**
+    - **Validates: Requirements 4.1**
+  - [ ]* 9.3 Write property test for inactive user detection
+    - **Property 14: Inactive user detection correctness**
+    - **Validates: Requirements 4.2**
+  - [ ]* 9.4 Write property test for permission audit parser
+    - **Property 15: Permission audit parser correctness**
+    - **Validates: Requirements 4.3, 4.4**
+  - [ ]* 9.5 Write property test for sudoers parser
+    - **Property 16: Sudoers parser correctness**
+    - **Validates: Requirements 4.5**
+  - [ ] 9.6 Create `src/pages/UsersPermissions.tsx`
+    - Users table (username, UID, admin badge, inactive badge, last login)
+    - Permission audit section: world-writable files list, SUID/SGID files list, sudo privileges list
+    - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.5_
+
+- [ ] 10. Services and process monitoring module
+  - [ ] 10.1 Create `src-tauri/src/services.rs`
+    - Implement `get_services`: run `systemctl list-units --type=service --all --output=json` and `systemctl list-unit-files --type=service --output=json`, merge into `Vec<ServiceInfo>` with `enabledAtStartup` field
+    - Implement `set_service_startup`: run `systemctl enable/disable <name>`; return `Err("permission_denied")` if fails
+    - Implement `get_processes`: iterate `/proc/[0-9]*/status` and `/proc/[0-9]*/cmdline`, parse into `Vec<ProcessInfo>` with `suspicious` flag set per design thresholds
+    - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7_
+  - [ ]* 10.2 Write property test for systemctl JSON parser
+    - **Property 17: Systemctl JSON parser correctness**
+    - **Validates: Requirements 5.1, 5.2**
+  - [ ]* 10.3 Write property test for /proc process parser
+    - **Property 18: /proc process parser correctness**
+    - **Validates: Requirements 5.4**
+  - [ ]* 10.4 Write property test for suspicious flag correctness
+    - **Property 19: Suspicious flag correctness**
+    - **Validates: Requirements 5.5, 5.6**
+  - [ ] 10.5 Create `src/pages/ServicesMonitoring.tsx`
+    - Services table (name, description, active state, startup toggle)
+    - Processes table (PID, name, CPU%, memory, suspicious badge)
+    - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6_
+
+- [ ] 11. Checkpoint — Ensure all tests pass
+  - Ensure all tests pass, ask the user if questions arise.
+
+- [ ] 12. VPN management module
+  - [ ] 12.1 Create `src-tauri/src/vpn.rs`
+    - Implement `get_vpn_profiles`: run `nmcli -t -f NAME,TYPE,STATE connection show`, parse into `Vec<VpnProfile>`; return `Err("tool_unavailable:nmcli")` if not found
+    - Implement `connect_vpn` / `disconnect_vpn`: run `nmcli connection up/down <name>`, emit `vpn_state_changed` event, log to DB
+    - Implement `set_kill_switch`: add/remove ufw rules for VPN-only traffic, persist state to app data JSON
+    - Implement `set_vpn_autoconnect`: write/remove systemd user service unit at `~/.config/systemd/user/lsc-vpn-<name>.service`
+    - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 6.8_
+  - [ ]* 12.2 Write property test for nmcli output parser
+    - **Property 20: nmcli output parser correctness**
+    - **Validates: Requirements 6.1**
+  - [ ]* 12.3 Write property test for kill switch state round-trip
+    - **Property 21: Kill switch state round-trip**
+    - **Validates: Requirements 6.4, 6.5**
+  - [ ]* 12.4 Write property test for auto-connect unit file correctness
+    - **Property 22: Auto-connect unit file correctness**
+    - **Validates: Requirements 6.6**
+  - [ ] 12.5 Create `src/pages/VpnManagement.tsx`
+    - VPN profile selector, large connect/disconnect button, connection state display
+    - Kill switch toggle, auto-connect toggle per profile
+    - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6_
+
+- [ ] 13. Alerts module
+  - [ ] 13.1 Create `src-tauri/src/alerts.rs`
+    - Implement `get_alerts`: query DB paginated, return `Vec<Alert>`
+    - Implement `acknowledge_alert`: update `acknowledged=1` in DB
+    - Implement `generate_alert` internal function: create Alert with correct severity per design mapping, insert to DB, emit `new_alert` Tauri event
+    - Call `generate_alert` from network, file, users, services, and vpn modules at the appropriate trigger points
+    - _Requirements: 7.1, 7.2, 7.3, 7.4, 7.6_
+  - [ ]* 13.2 Write property test for alert severity mapping
+    - **Property 23: Alert severity mapping correctness**
+    - **Validates: Requirements 7.1, 7.2, 7.3**
+  - [ ]* 13.3 Write property test for alert acknowledgement
+    - **Property 26: Alert acknowledgement correctness**
+    - **Validates: Requirements 7.6**
+  - [ ] 13.4 Create `src/pages/AlertsPage.tsx`
+    - Alerts grouped by severity (High / Medium / Info sections)
+    - Each alert shows description, timestamp, source module, acknowledge button
+    - Unacknowledged High alerts drive the badge count in the sidebar
+    - _Requirements: 7.5, 7.6, 7.7_
+  - [ ]* 13.5 Write property test for alert grouping and ordering
+    - **Property 25: Alert grouping and ordering correctness**
+    - **Validates: Requirements 7.5**
+  - [ ]* 13.6 Write property test for unacknowledged High alert badge count
+    - **Property 27: Unacknowledged High alert badge count**
+    - **Validates: Requirements 7.7**
+
+- [ ] 14. Logs module
+  - [ ] 14.1 Create `src-tauri/src/logs.rs`
+    - Implement `get_logs`: query `log_events` table with optional module/date/keyword filters, paginated at 50
+    - Implement `export_logs`: query with filters, write CSV to specified path, return path
+    - _Requirements: 8.1, 8.2, 8.3, 8.4, 8.5, 8.6_
+  - [ ]* 14.2 Write property test for automatic event logging completeness
+    - **Property 30: Automatic event logging completeness**
+    - **Validates: Requirements 8.5**
+  - [ ]* 14.3 Write property test for log export round-trip
+    - **Property 31: Log export round-trip**
+    - **Validates: Requirements 8.6**
+  - [ ] 14.4 Create `src/pages/LogsPage.tsx`
+    - Log records table with module filter dropdown, date range pickers, keyword search input
+    - Pagination controls
+    - Export button that calls `export_logs` and shows the saved file path
+    - _Requirements: 8.1, 8.2, 8.3, 8.4, 8.6_
+
+- [ ] 15. Wire everything together
+  - [ ] 15.1 Register all Tauri commands in `src-tauri/src/lib.rs`
+    - Import all modules, call `init_db` in the setup hook, register all commands in `invoke_handler`
+    - Add `tauri-plugin-shell` to Cargo.toml and configure shell allowlist in `tauri.conf.json` for all required commands
+    - _Requirements: all_
+  - [ ] 15.2 Wire Zustand store to status bar and sidebar badge
+    - Connect `useSecurityStore` to `StatusBar.tsx` (firewall, VPN, device count, threat count)
+    - Connect `highAlertCount` to `AlertBadge` in `Sidebar.tsx`
+    - Set up `listen('vpn_state_changed')` and `listen('new_alert')` in the store to update state reactively
+    - _Requirements: 1.8, 7.7, 9.4_
+  - [ ] 15.3 Add error boundary and error display components
+    - Create `src/components/ErrorBanner.tsx` for tool-unavailable errors
+    - Create `src/components/ErrorBadge.tsx` for partial-result permission errors
+    - Connect to the `errors` map in the Zustand store
+    - _Requirements: 2.8, 3.8, 4.6, 5.7, 6.8_
+
+- [ ] 16. Final checkpoint — Ensure all tests pass
+  - Ensure all tests pass, ask the user if questions arise.
+
+## Notes
+
+- Tasks marked with `*` are optional and can be skipped for a faster MVP
+- Each task references specific requirements for traceability
+- Property tests use `proptest` (Rust) and `fast-check` (TypeScript) with minimum 100 iterations each
+- All Tauri commands require corresponding entries in `tauri.conf.json` capabilities/shell allowlist before they will work
+- The app requires `ufw`, `clamscan`, and `nmcli` to be installed on the target system for full functionality; missing tools return structured errors rather than crashing

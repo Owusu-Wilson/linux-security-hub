@@ -1,0 +1,144 @@
+export type ShieldState = 'green' | 'orange' | 'red';
+export type Severity = 'High' | 'Medium' | 'Info';
+
+export interface DashboardStatus {
+  securityScore: number;        // 0–100
+  firewallEnabled: boolean;
+  vpnConnected: boolean;
+  activeDeviceCount: number;
+  highAlertCount: number;
+}
+
+export interface NetworkInfo {
+  interfaceName: string;       // e.g. "wlan0", "eth0"
+  connectionType: 'wifi' | 'ethernet' | 'other';
+  networkName: string;         // SSID for wifi, interface name for ethernet
+  ipAddress: string;
+}
+
+export interface NetworkDevice {
+  ip: string;
+  hostname: string;
+  macAddress?: string;
+}
+
+export interface ActiveConnection {
+  protocol: string;
+  localAddress: string;
+  remoteAddress: string;
+  state: string;
+  processName: string;
+}
+
+export interface OpenPort {
+  port: number;
+  protocol: string;
+  processName: string;
+}
+
+export interface FirewallStatus {
+  enabled: boolean;
+}
+
+export interface DnsBlockEntry {
+  domain: string;
+  addedAt: string; // ISO timestamp
+}
+
+export interface ScanProgress {
+  scannedFiles: number;
+  currentFile: string;
+}
+
+export interface ThreatEntry {
+  filePath: string;
+  threatName: string;
+}
+
+export interface ScanResult {
+  scannedCount: number;
+  threatCount: number;
+  threats: ThreatEntry[];
+  completedAt: string;
+}
+
+export interface QuarantineEntry {
+  id: string;
+  originalPath: string;
+  quarantinedAt: string;
+  threatName?: string;
+}
+
+export interface IntegrityCheckResult {
+  directory: string;
+  addedFiles: string[];
+  modifiedFiles: string[];
+  deletedFiles: string[];
+  checkedAt: string;
+}
+
+export interface SystemUser {
+  username: string;
+  uid: number;
+  gid: number;
+  homeDir: string;
+  shell: string;
+  isAdmin: boolean;
+  inactive: boolean;
+  lastLogin?: string;
+}
+
+export interface PermissionRisk {
+  path: string;
+  permissions: string;
+  riskType: 'world-writable' | 'suid' | 'sgid';
+}
+
+export interface ServiceInfo {
+  name: string;
+  description: string;
+  loadState: string;
+  activeState: string;
+  subState: string;
+  enabledAtStartup: boolean;
+}
+
+export interface ProcessInfo {
+  pid: number;
+  name: string;
+  cpuPercent: number;
+  memoryRss: number;   // bytes
+  cmdline: string;
+  suspicious: boolean;
+}
+
+export interface VpnProfile {
+  name: string;
+  type: string;
+  state: 'connected' | 'disconnected' | 'connecting';
+  autoConnect: boolean;
+}
+
+export interface Alert {
+  id: string;
+  severity: Severity;
+  sourceModule: string;
+  description: string;
+  timestamp: string;
+  acknowledged: boolean;
+}
+
+export interface LogRecord {
+  id: string;
+  severity: Severity;
+  sourceModule: string;
+  description: string;
+  timestamp: string;
+}
+
+export interface LogFilters {
+  module?: string;
+  from?: string;
+  to?: string;
+  keyword?: string;
+}
