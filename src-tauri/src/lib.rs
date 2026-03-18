@@ -1,24 +1,28 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+pub mod alerts;
 pub mod dashboard;
 pub mod db;
 pub mod file_security;
+pub mod logs;
 pub mod network;
 pub mod services;
 pub mod types;
 pub mod users;
-
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
+pub mod vpn;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            // Initialise the database on startup so tables exist before any
+            // command tries to use them.
+            let _ = db::init_db(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
-            greet,
+            // Dashboard
             dashboard::get_dashboard_status,
+            // Network
             network::get_network_devices,
             network::get_active_connections,
             network::get_open_ports,
@@ -27,6 +31,7 @@ pub fn run() {
             network::add_dns_block_entry,
             network::remove_dns_block_entry,
             network::get_network_info,
+            // File security
             file_security::start_file_scan,
             file_security::get_quarantine_list,
             file_security::quarantine_file,
@@ -34,11 +39,25 @@ pub fn run() {
             file_security::delete_quarantine,
             file_security::set_integrity_baseline,
             file_security::run_integrity_check,
+            // Users & permissions
             users::get_system_users,
             users::run_permission_audit,
+            // Services & processes
             services::get_services,
             services::set_service_startup,
             services::get_processes,
+            // VPN
+            vpn::get_vpn_profiles,
+            vpn::connect_vpn,
+            vpn::disconnect_vpn,
+            vpn::set_kill_switch,
+            vpn::set_vpn_autoconnect,
+            // Alerts
+            alerts::get_alerts,
+            alerts::acknowledge_alert,
+            // Logs
+            logs::get_logs,
+            logs::export_logs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

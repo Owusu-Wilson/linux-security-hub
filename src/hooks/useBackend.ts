@@ -116,7 +116,19 @@ export const acknowledgeAlert = (id: string) =>
 
 // Logs
 export const getLogs = (page: number, filters?: LogFilters) =>
-  invoke<LogRecord[]>('get_logs', { page, ...filters });
+  invoke<LogRecord[]>('get_logs', {
+    page,
+    module: filters?.module,
+    from: filters?.from,
+    to: filters?.to,
+    keyword: filters?.keyword,
+  });
 
-export const exportLogs = (path: string, filters: LogFilters) =>
-  invoke<string>('export_logs', { path, filters });
+export const exportLogs = (path: string, filters?: LogFilters) =>
+  invoke<string>('export_logs', {
+    path,
+    module: filters?.module,
+    from: filters?.from,
+    to: filters?.to,
+    keyword: filters?.keyword,
+  });

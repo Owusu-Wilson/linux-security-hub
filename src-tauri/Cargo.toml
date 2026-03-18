@@ -28,7 +28,9 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.10"
 oui-data = "0.2"
+dirs-next = "2"
 
 [dev-dependencies]
 proptest = "1"
+tempfile = "3"
 
