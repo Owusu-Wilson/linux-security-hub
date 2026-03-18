@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DashboardStatus {
     pub security_score: u8,
     pub firewall_enabled: bool,
@@ -19,13 +20,17 @@ pub struct NetworkInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NetworkDevice {
     pub ip: String,
     pub hostname: String,
     pub mac_address: Option<String>,
+    pub vendor: Option<String>,
+    pub device_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ActiveConnection {
     pub protocol: String,
     pub local_address: String,
@@ -35,6 +40,7 @@ pub struct ActiveConnection {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OpenPort {
     pub port: u16,
     pub protocol: String,
@@ -47,24 +53,28 @@ pub struct FirewallStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DnsBlockEntry {
     pub domain: String,
     pub added_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScanProgress {
     pub scanned_files: u32,
     pub current_file: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ThreatEntry {
     pub file_path: String,
     pub threat_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScanResult {
     pub scanned_count: u32,
     pub threat_count: u32,
@@ -73,6 +83,7 @@ pub struct ScanResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct QuarantineEntry {
     pub id: String,
     pub original_path: String,
@@ -81,6 +92,7 @@ pub struct QuarantineEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct IntegrityCheckResult {
     pub directory: String,
     pub added_files: Vec<String>,
@@ -90,6 +102,7 @@ pub struct IntegrityCheckResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SystemUser {
     pub username: String,
     pub uid: u32,
@@ -110,6 +123,7 @@ pub enum RiskType {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PermissionRisk {
     pub path: String,
     pub permissions: String,
@@ -117,6 +131,7 @@ pub struct PermissionRisk {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ServiceInfo {
     pub name: String,
     pub description: String,
@@ -127,6 +142,7 @@ pub struct ServiceInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProcessInfo {
     pub pid: u32,
     pub name: String,
@@ -145,6 +161,7 @@ pub enum VpnState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VpnProfile {
     pub name: String,
     #[serde(rename = "type")]
@@ -162,6 +179,7 @@ pub enum Severity {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Alert {
     pub id: String,
     pub severity: Severity,
@@ -172,6 +190,7 @@ pub struct Alert {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LogRecord {
     pub id: String,
     pub severity: Severity,

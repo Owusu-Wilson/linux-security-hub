@@ -1,10 +1,49 @@
 use crate::types::{ActiveConnection, DnsBlockEntry, FirewallStatus, NetworkDevice, NetworkInfo, OpenPort};
 use chrono::Utc;
+use oui_data::lookup;
 use std::fs;
 use std::process::Command;
 
 const LSC_MARKER: &str = "# lsc-managed";
 const HOSTS_PATH: &str = "/etc/hosts";
+
+// ── Device Type Classification ───────────────────────────────────────────────
+
+fn classify_by_vendor(vendor: &str) -> String {
+    let v = vendor.to_lowercase();
+    match () {
+        _ if v.contains("apple")                          => "Phone/Laptop".into(),
+        _ if v.contains("samsung")                        => "Phone/TV".into(),
+        _ if v.contains("intel")                          => "Laptop/Desktop".into(),
+        _ if v.contains("raspberry")                      => "IoT/SBC".into(),
+        _ if v.contains("cisco")                          => "Network Equipment".into(),
+        _ if v.contains("tp-link") || v.contains("tplink") => "Router/AP".into(),
+        _ if v.contains("ubiquiti")                       => "Network Equipment".into(),
+        _ if v.contains("mikrotik")                       => "Network Equipment".into(),
+        _ if v.contains("netgear")                        => "Router/AP".into(),
+        _ if v.contains("asus")                           => "Router/Laptop".into(),
+        _ if v.contains("canon")
+            || v.contains("hp inc")
+            || v.contains("epson")
+            || v.contains("brother")                      => "Printer".into(),
+        _ if v.contains("google")                         => "Phone/Chromecast".into(),
+        _ if v.contains("amazon")                         => "IoT/Alexa".into(),
+        _ if v.contains("xiaomi")                         => "Phone/IoT".into(),
+        _ if v.contains("huawei")                         => "Phone/Network Equipment".into(),
+        _                                                 => "Unknown".into(),
+    }
+}
+
+fn resolve_vendor_and_type(mac: &str) -> (Option<String>, Option<String>) {
+    match lookup(mac) {
+        Some(record) => {
+            let vendor = record.organization().to_string();
+            let device_type = classify_by_vendor(&vendor);
+            (Some(vendor), Some(device_type))
+        }
+        None => (None, None),
+    }
+}
 
 // ── Network Devices ──────────────────────────────────────────────────────────
 
@@ -34,10 +73,17 @@ fn parse_arp_line(line: &str) -> Option<NetworkDevice> {
         None
     };
 
+    let (vendor, device_type) = mac
+        .as_deref()
+        .map(resolve_vendor_and_type)
+        .unwrap_or((None, None));
+
     Some(NetworkDevice {
         ip,
         hostname,
         mac_address: mac,
+        vendor,
+        device_type,
     })
 }
 
@@ -48,7 +94,9 @@ fn parse_ip_neigh_line(line: &str) -> Option<NetworkDevice> {
     if parts.is_empty() {
         return None;
     }
+
     let ip = parts[0].to_string();
+
     // Basic IP validation
     if !ip.contains('.') && !ip.contains(':') {
         return None;
@@ -60,10 +108,17 @@ fn parse_ip_neigh_line(line: &str) -> Option<NetworkDevice> {
         .find(|w| w[0] == "lladdr")
         .map(|w| w[1].to_string());
 
+    let (vendor, device_type) = mac
+        .as_deref()
+        .map(resolve_vendor_and_type)
+        .unwrap_or((None, None));
+
     Some(NetworkDevice {
         ip,
         hostname: String::new(),
         mac_address: mac,
+        vendor,
+        device_type,
     })
 }
 
@@ -139,8 +194,8 @@ pub fn parse_ss_tunap_output(output: &str) -> Vec<ActiveConnection> {
             continue;
         }
 
-        let protocol     = parts[0].to_string();
-        let state        = parts[1].to_string();
+        let protocol       = parts[0].to_string();
+        let state          = parts[1].to_string();
         let local_address  = parts[4].to_string();
         let remote_address = parts[5].to_string();
         let process_name   = extract_process_name(line);
@@ -159,13 +214,13 @@ pub fn parse_ss_tunap_output(output: &str) -> Vec<ActiveConnection> {
 
 fn extract_process_name(line: &str) -> String {
     // Pattern: users:(("process_name",pid=...,fd=...))
-    // Find the opening quote after users:((
     if let Some(pos) = line.find("users:((\"") {
         let after = &line[pos + 9..];
         if let Some(end) = after.find('"') {
             return after[..end].to_string();
         }
     }
+
     // Some versions omit the quotes: users:((name,pid=...))
     if let Some(pos) = line.find("users:((") {
         let after = &line[pos + 8..];
@@ -173,6 +228,7 @@ fn extract_process_name(line: &str) -> String {
             return after[..end].trim_matches('"').to_string();
         }
     }
+
     String::new()
 }
 
@@ -191,7 +247,6 @@ pub fn get_active_connections() -> Result<Vec<ActiveConnection>, String> {
 
 /// Parse `ss -tlnp` output.
 /// Columns: State  Recv-Q  Send-Q  Local  Peer  [Process]
-/// (no Netid column unlike -tunap)
 pub fn parse_ss_tlnp_output(output: &str) -> Vec<OpenPort> {
     let mut ports = Vec::new();
 
@@ -202,12 +257,10 @@ pub fn parse_ss_tlnp_output(output: &str) -> Vec<OpenPort> {
         }
 
         let parts: Vec<&str> = line.split_whitespace().collect();
-        // Need at least: State Recv-Q Send-Q Local Peer
         if parts.len() < 4 {
             continue;
         }
 
-        // Local address is at index 3
         let local_address = parts[3];
         let port_num = extract_port(local_address);
         if port_num == 0 {
@@ -249,12 +302,14 @@ pub fn get_open_ports() -> Result<Vec<OpenPort>, String> {
 
 // ── Current Network Info ─────────────────────────────────────────────────────
 
-/// Classify an interface name by its prefix (kernel naming convention).
 fn classify_interface(name: &str) -> &'static str {
     if name.starts_with("wlan") || name.starts_with("wlp") || name.starts_with("wlx") {
         "wifi"
-    } else if name.starts_with("eth") || name.starts_with("enp") || name.starts_with("ens")
-        || name.starts_with("enx") || name.starts_with("eno")
+    } else if name.starts_with("eth")
+        || name.starts_with("enp")
+        || name.starts_with("ens")
+        || name.starts_with("enx")
+        || name.starts_with("eno")
     {
         "ethernet"
     } else {
@@ -262,19 +317,16 @@ fn classify_interface(name: &str) -> &'static str {
     }
 }
 
-/// Returns info about the active network interface.
-/// Uses `ip route show default` to find the interface actually carrying
-/// default traffic, then reads its IP from `ip addr show <iface>`.
 #[tauri::command]
 pub fn get_network_info() -> Result<NetworkInfo, String> {
-    // Step 1: find the default-route interface — this is the active one.
+    // Step 1: find the default-route interface
     let route_out = Command::new("ip")
         .args(["route", "show", "default"])
         .output()
         .map_err(|e| format!("io_error:ip route: {}", e))?;
 
     let route_str = String::from_utf8_lossy(&route_out.stdout);
-    // Line looks like: "default via 10.0.0.1 dev wlp2s0 proto dhcp ..."
+
     let iface = route_str
         .split_whitespace()
         .skip_while(|&w| w != "dev")
@@ -282,13 +334,14 @@ pub fn get_network_info() -> Result<NetworkInfo, String> {
         .ok_or_else(|| "no_default_route".to_string())?
         .to_string();
 
-    // Step 2: get the IP address for that interface.
+    // Step 2: get the IP address for that interface
     let addr_out = Command::new("ip")
         .args(["addr", "show", &iface])
         .output()
         .map_err(|e| format!("io_error:ip addr: {}", e))?;
 
     let addr_str = String::from_utf8_lossy(&addr_out.stdout);
+
     let ip = addr_str
         .lines()
         .map(|l| l.trim())
@@ -297,7 +350,7 @@ pub fn get_network_info() -> Result<NetworkInfo, String> {
         .map(|a| a.split('/').next().unwrap_or(a).to_string())
         .unwrap_or_default();
 
-    // Step 3: classify purely by interface name prefix.
+    // Step 3: classify by interface name prefix
     let conn_type = classify_interface(&iface);
 
     Ok(NetworkInfo {
@@ -313,7 +366,6 @@ pub fn get_network_info() -> Result<NetworkInfo, String> {
 #[tauri::command]
 pub fn toggle_firewall(enable: bool) -> Result<FirewallStatus, String> {
     let arg = if enable { "enable" } else { "disable" };
-
     let result = Command::new("ufw").arg(arg).output();
 
     match result {
@@ -321,7 +373,7 @@ pub fn toggle_firewall(enable: bool) -> Result<FirewallStatus, String> {
             Err("tool_unavailable:ufw".to_string())
         }
         Err(e) => Err(format!("io_error:ufw: {}", e)),
-        Ok(_) => Ok(FirewallStatus { enabled: enable }),
+        Ok(_)  => Ok(FirewallStatus { enabled: enable }),
     }
 }
 
@@ -345,7 +397,7 @@ fn parse_dns_block_entries(content: &str) -> Vec<DnsBlockEntry> {
             if parts.len() >= 2 {
                 Some(DnsBlockEntry {
                     domain: parts[1].to_string(),
-                    added_at: String::new(), // timestamp not stored in hosts file
+                    added_at: String::new(),
                 })
             } else {
                 None
@@ -364,7 +416,6 @@ pub fn get_dns_block_list() -> Result<Vec<DnsBlockEntry>, String> {
 pub fn add_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, String> {
     let mut content = read_hosts()?;
 
-    // Check if already present
     let already_exists = content
         .lines()
         .any(|line| line.contains(LSC_MARKER) && line.split_whitespace().nth(1) == Some(&domain));
@@ -387,13 +438,12 @@ pub fn remove_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, Stri
     let new_content: String = content
         .lines()
         .filter(|line| {
-            // Keep lines that are NOT our managed entry for this domain
-            !(line.contains(LSC_MARKER) && line.split_whitespace().nth(1) == Some(domain.as_str()))
+            !(line.contains(LSC_MARKER)
+                && line.split_whitespace().nth(1) == Some(domain.as_str()))
         })
         .collect::<Vec<&str>>()
         .join("\n");
 
-    // Preserve trailing newline if original had one
     let new_content = if content.ends_with('\n') {
         format!("{}\n", new_content)
     } else {
@@ -401,7 +451,6 @@ pub fn remove_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, Stri
     };
 
     write_hosts(&new_content)?;
-
     let updated = read_hosts()?;
     Ok(parse_dns_block_entries(&updated))
 }

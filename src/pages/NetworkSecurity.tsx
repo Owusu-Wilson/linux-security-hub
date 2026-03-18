@@ -164,23 +164,31 @@ const NetworkSecurity = () => {
               <div className="net-table-wrap">
                 <table className="net-table">
                   <thead>
-                    <tr>
-                      <th>IP Address</th>
-                      <th>Hostname</th>
-                      <th>MAC Address</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {devices.length === 0 ? (
-                      <tr><td colSpan={3} className="net-empty">No devices found</td></tr>
-                    ) : devices.map((d) => (
-                      <tr key={d.ip}>
-                        <td className="net-mono">{d.ip}</td>
-                        <td>{d.hostname || '—'}</td>
-                        <td className="net-mono net-muted">{d.macAddress || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
+  <tr>
+    <th>IP Address</th>
+    <th>Hostname</th>
+    <th>MAC Address</th>
+    <th>Vendor</th>      {/* 👈 new */}
+    <th>Device Type</th> {/* 👈 new */}
+  </tr>
+</thead>
+<tbody>
+  {devices.length === 0 ? (
+    <tr><td colSpan={5} className="net-empty">No devices found</td></tr>
+  ) : devices.map((d) => (
+    <tr key={d.ip}>
+      <td className="net-mono">{d.ip}</td>
+      <td>{d.hostname || '—'}</td>
+      <td className="net-mono net-muted">{d.macAddress || '—'}</td>
+      <td className="net-muted">{d.vendor || '—'}</td>               {/* 👈 new */}
+      <td>
+        {d.deviceType
+          ? <span className="net-proto-badge">{d.deviceType}</span>
+          : '—'}
+      </td>                                                            {/* 👈 new */}
+    </tr>
+  ))}
+</tbody>
                 </table>
               </div>
             </section>

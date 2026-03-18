@@ -27,6 +27,7 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.10"
+oui-data = "0.2"
 
 [dev-dependencies]
 proptest = "1"

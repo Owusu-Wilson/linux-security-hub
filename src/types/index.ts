@@ -20,6 +20,8 @@ export interface NetworkDevice {
   ip: string;
   hostname: string;
   macAddress?: string;
+  vendor?: string;      // 👈 new
+  deviceType?: string;  // 👈 new
 }
 
 export interface ActiveConnection {
