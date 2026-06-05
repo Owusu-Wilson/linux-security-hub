@@ -9,6 +9,8 @@ pub mod types;
 pub mod users;
 pub mod vpn;
 
+use tauri::Manager;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -16,7 +18,9 @@ pub fn run() {
         .setup(|app| {
             // Initialise the database on startup so tables exist before any
             // command tries to use them.
-            let _ = db::init_db(app.handle());
+            let conn = db::init_db(app.handle())
+                .expect("failed to open database");
+            app.manage(db::DbState(std::sync::Mutex::new(conn)));
             // Start the background network-usage collector.
             network::start_network_usage_collector(app.handle().clone());
             Ok(())

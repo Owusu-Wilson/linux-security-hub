@@ -6,7 +6,7 @@ use chrono::Utc;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
-use crate::db::{init_db, insert_log_event};
+use crate::db::{self, insert_log_event};
 use crate::types::{LogRecord, Severity, VpnProfile, VpnState};
 
 // ---------------------------------------------------------------------------
@@ -103,7 +103,8 @@ fn write_kill_switch(app: &AppHandle, enabled: bool) -> Result<(), String> {
 /// List all NetworkManager connections, returning VPN-type profiles plus any
 /// active non-VPN connections that look like VPN tunnels.
 #[tauri::command]
-pub fn get_vpn_profiles() -> Result<Vec<VpnProfile>, String> {
+pub async fn get_vpn_profiles() -> Result<Vec<VpnProfile>, String> {
+    tokio::task::spawn_blocking(|| {
     let output = Command::new("nmcli")
         .args(["-t", "-f", "NAME,TYPE,STATE", "connection", "show"])
         .output()
@@ -126,11 +127,13 @@ pub fn get_vpn_profiles() -> Result<Vec<VpnProfile>, String> {
         .collect();
 
     Ok(profiles)
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 /// Bring up a VPN connection by name, emit `vpn_state_changed`, log to DB.
 #[tauri::command]
-pub fn connect_vpn(app: AppHandle, name: String) -> Result<VpnProfile, String> {
+pub async fn connect_vpn(app: AppHandle, name: String) -> Result<VpnProfile, String> {
+    tokio::task::spawn_blocking(move || {
     let status = Command::new("nmcli")
         .args(["connection", "up", &name])
         .status()
@@ -151,11 +154,13 @@ pub fn connect_vpn(app: AppHandle, name: String) -> Result<VpnProfile, String> {
     log_vpn_event(&app, &format!("VPN connected: {name}"));
 
     Ok(profile)
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 /// Bring down a VPN connection by name, emit `vpn_state_changed`, log to DB.
 #[tauri::command]
-pub fn disconnect_vpn(app: AppHandle, name: String) -> Result<VpnProfile, String> {
+pub async fn disconnect_vpn(app: AppHandle, name: String) -> Result<VpnProfile, String> {
+    tokio::task::spawn_blocking(move || {
     let status = Command::new("nmcli")
         .args(["connection", "down", &name])
         .status()
@@ -176,12 +181,14 @@ pub fn disconnect_vpn(app: AppHandle, name: String) -> Result<VpnProfile, String
     log_vpn_event(&app, &format!("VPN disconnected: {name}"));
 
     Ok(profile)
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 /// Enable or disable the kill switch (VPN-only traffic via ufw rules).
 /// Persists state to app data directory.
 #[tauri::command]
-pub fn set_kill_switch(app: AppHandle, enable: bool) -> Result<(), String> {
+pub async fn set_kill_switch(app: AppHandle, enable: bool) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
     if enable {
         // Block all outbound traffic except through tun/wg interfaces
         let _ = Command::new("ufw").args(["--force", "reset"]).status();
@@ -202,16 +209,19 @@ pub fn set_kill_switch(app: AppHandle, enable: bool) -> Result<(), String> {
         &format!("Kill switch {}", if enable { "enabled" } else { "disabled" }),
     );
     Ok(())
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 /// Write or remove a systemd user service unit for auto-connecting a VPN profile.
 #[tauri::command]
-pub fn set_vpn_autoconnect(name: String, enable: bool) -> Result<(), String> {
+pub async fn set_vpn_autoconnect(name: String, enable: bool) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
     if enable {
         write_autoconnect_unit(&name)
     } else {
         remove_autoconnect_unit(&name)
     }
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +229,9 @@ pub fn set_vpn_autoconnect(name: String, enable: bool) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 fn log_vpn_event(app: &AppHandle, description: &str) {
-    if let Ok(conn) = init_db(app) {
+    let state = app.state::<db::DbState>();
+    let lock_result = state.0.lock();
+    if let Ok(conn) = lock_result {
         let record = LogRecord {
             id: Uuid::new_v4().to_string(),
             severity: Severity::Info,

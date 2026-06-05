@@ -80,7 +80,8 @@ pub fn parse_lastlog_output(output: &str) -> std::collections::HashMap<String, O
 /// status (from `/etc/group` sudo/wheel membership) and last-login info
 /// (from `lastlog`).
 #[tauri::command]
-pub fn get_system_users() -> Result<Vec<SystemUser>, String> {
+pub async fn get_system_users() -> Result<Vec<SystemUser>, String> {
+    tokio::task::spawn_blocking(|| {
     // 1. Parse /etc/passwd
     let passwd = fs::read_to_string("/etc/passwd").map_err(|e| format!("io_error:{e}"))?;
     let mut users: Vec<SystemUser> = passwd
@@ -132,6 +133,7 @@ pub fn get_system_users() -> Result<Vec<SystemUser>, String> {
     }
 
     Ok(users)
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ---------------------------------------------------------------------------
@@ -180,7 +182,8 @@ pub fn parse_suid_line(line: &str) -> Option<PermissionRisk> {
 /// Run `find` to locate world-writable and SUID/SGID files.
 /// Returns a partial result even if some paths are inaccessible.
 #[tauri::command]
-pub fn run_permission_audit() -> Result<Vec<PermissionRisk>, String> {
+pub async fn run_permission_audit() -> Result<Vec<PermissionRisk>, String> {
+    tokio::task::spawn_blocking(|| {
     let mut risks: Vec<PermissionRisk> = Vec::new();
 
     // World-writable files (excluding symlinks)
@@ -230,4 +233,5 @@ pub fn run_permission_audit() -> Result<Vec<PermissionRisk>, String> {
     }
 
     Ok(risks)
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }

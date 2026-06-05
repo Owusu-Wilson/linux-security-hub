@@ -20,78 +20,94 @@ pub fn parse_service_unit_line(line: &str) -> Option<(String, String, String, St
     Some((unit, load, active, sub, description))
 }
 
-/// Parse `systemctl is-enabled <name>` output to determine startup state.
-fn is_service_enabled(name: &str) -> bool {
-    Command::new("systemctl")
-        .args(["is-enabled", "--quiet", name])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+/// Build a HashSet of enabled service unit names from `systemctl list-unit-files`.
+fn get_enabled_services() -> std::collections::HashSet<String> {
+    let output = Command::new("systemctl")
+        .args(["list-unit-files", "--type=service", "--state=enabled", "--no-legend", "--no-pager"])
+        .output();
+
+    match output {
+        Ok(o) if o.status.success() => {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter_map(|line| {
+                    let unit = line.split_whitespace().next()?;
+                    Some(unit.to_string())
+                })
+                .collect()
+        }
+        _ => std::collections::HashSet::new(),
+    }
 }
 
 /// Return all systemd services with their current state and startup status.
 /// Deduplicates by unit name — `list-units` can emit the same unit more than
 /// once (e.g. loaded instance + template stub).
 #[tauri::command]
-pub fn get_services() -> Result<Vec<ServiceInfo>, String> {
-    let output = Command::new("systemctl")
-        .args([
-            "list-units",
-            "--type=service",
-            "--all",
-            "--plain",
-            "--no-legend",
-            "--no-pager",
-        ])
-        .output()
-        .map_err(|e| format!("io_error:{e}"))?;
+pub async fn get_services() -> Result<Vec<ServiceInfo>, String> {
+    tokio::task::spawn_blocking(|| {
+        let output = Command::new("systemctl")
+            .args([
+                "list-units",
+                "--type=service",
+                "--all",
+                "--plain",
+                "--no-legend",
+                "--no-pager",
+            ])
+            .output()
+            .map_err(|e| format!("io_error:{e}"))?;
 
-    if !output.status.success() {
-        return Err("tool_unavailable:systemctl".to_string());
-    }
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut seen = std::collections::HashSet::new();
-    let mut services: Vec<ServiceInfo> = Vec::new();
-
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
+        if !output.status.success() {
+            return Err("tool_unavailable:systemctl".to_string());
         }
-        if let Some((unit, load, active, sub, description)) = parse_service_unit_line(line) {
-            // Skip bare template units (e.g. "getty@.service")
-            if unit.ends_with("@.service") {
+
+        let enabled = get_enabled_services();
+
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut seen = std::collections::HashSet::new();
+        let mut services: Vec<ServiceInfo> = Vec::new();
+
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() {
                 continue;
             }
-            // Deduplicate by full unit name
-            if !seen.insert(unit.clone()) {
-                continue;
+            if let Some((unit, load, active, sub, description)) = parse_service_unit_line(line) {
+                // Skip bare template units (e.g. "getty@.service")
+                if unit.ends_with("@.service") {
+                    continue;
+                }
+                // Deduplicate by full unit name
+                if !seen.insert(unit.clone()) {
+                    continue;
+                }
+                // Strip the .service suffix for the display name
+                let name = unit
+                    .strip_suffix(".service")
+                    .unwrap_or(&unit)
+                    .to_string();
+                let enabled = enabled.contains(&unit);
+                services.push(ServiceInfo {
+                    name,
+                    description,
+                    load_state: load,
+                    active_state: active,
+                    sub_state: sub,
+                    enabled_at_startup: enabled,
+                });
             }
-            // Strip the .service suffix for the display name
-            let name = unit
-                .strip_suffix(".service")
-                .unwrap_or(&unit)
-                .to_string();
-            let enabled = is_service_enabled(&unit);
-            services.push(ServiceInfo {
-                name,
-                description,
-                load_state: load,
-                active_state: active,
-                sub_state: sub,
-                enabled_at_startup: enabled,
-            });
         }
-    }
 
-    Ok(services)
+        Ok(services)
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 /// Enable or disable a service at startup via `systemctl enable/disable`.
 /// Returns `Err("permission_denied")` if the command fails (typically needs sudo).
 #[tauri::command]
-pub fn set_service_startup(name: String, enable: bool) -> Result<(), String> {
+pub async fn set_service_startup(name: String, enable: bool) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
     let action = if enable { "enable" } else { "disable" };
     let status = Command::new("systemctl")
         .args([action, &name])
@@ -103,6 +119,7 @@ pub fn set_service_startup(name: String, enable: bool) -> Result<(), String> {
     } else {
         Err("permission_denied".to_string())
     }
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ---------------------------------------------------------------------------
@@ -192,7 +209,8 @@ fn clk_tck() -> f64 {
 
 /// Iterate `/proc` and return a list of running processes.
 #[tauri::command]
-pub fn get_processes() -> Result<Vec<ProcessInfo>, String> {
+pub async fn get_processes() -> Result<Vec<ProcessInfo>, String> {
+    tokio::task::spawn_blocking(|| {
     let uptime = system_uptime_secs();
     let ticks = clk_tck();
 
@@ -236,4 +254,5 @@ pub fn get_processes() -> Result<Vec<ProcessInfo>, String> {
     processes.sort_by(|a, b| b.cpu_percent.partial_cmp(&a.cpu_percent).unwrap_or(std::cmp::Ordering::Equal));
 
     Ok(processes)
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }

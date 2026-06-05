@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
-use crate::db::{init_db, insert_log_event};
+use crate::db::{self, insert_log_event};
 use crate::types::{
     IntegrityCheckResult, LogRecord, QuarantineEntry, ScanProgress, ScanResult, Severity,
     ThreatEntry,
@@ -199,14 +199,17 @@ pub fn start_file_scan(app: AppHandle, path: String) -> Result<(), String> {
 
 /// Return the current quarantine manifest entries.
 #[tauri::command]
-pub fn get_quarantine_list(app: AppHandle) -> Result<Vec<QuarantineEntry>, String> {
-    read_manifest(&app)
+pub async fn get_quarantine_list(app: AppHandle) -> Result<Vec<QuarantineEntry>, String> {
+    tokio::task::spawn_blocking(move || {
+        read_manifest(&app)
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 /// Move `file_path` into the Quarantine_Store, set permissions to 000, and
 /// record the entry in the manifest.  Logs the event to the DB.
 #[tauri::command]
-pub fn quarantine_file(app: AppHandle, file_path: String) -> Result<(), String> {
+pub async fn quarantine_file(app: AppHandle, file_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
     let src = PathBuf::from(&file_path);
     if !src.exists() {
         return Err(format!("io_error:file not found: {file_path}"));
@@ -243,12 +246,14 @@ pub fn quarantine_file(app: AppHandle, file_path: String) -> Result<(), String> 
     );
 
     Ok(())
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 /// Move a quarantined file back to its original path, restore permissions
 /// (644), and remove it from the manifest.  Logs the event to the DB.
 #[tauri::command]
-pub fn restore_quarantine(app: AppHandle, entry_id: String) -> Result<(), String> {
+pub async fn restore_quarantine(app: AppHandle, entry_id: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
     let mut entries = read_manifest(&app)?;
     let pos = entries
         .iter()
@@ -278,12 +283,14 @@ pub fn restore_quarantine(app: AppHandle, entry_id: String) -> Result<(), String
     );
 
     Ok(())
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 /// Permanently delete a quarantined file and remove it from the manifest.
 /// Logs the event to the DB.
 #[tauri::command]
-pub fn delete_quarantine(app: AppHandle, entry_id: String) -> Result<(), String> {
+pub async fn delete_quarantine(app: AppHandle, entry_id: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
     let mut entries = read_manifest(&app)?;
     let pos = entries
         .iter()
@@ -309,6 +316,7 @@ pub fn delete_quarantine(app: AppHandle, entry_id: String) -> Result<(), String>
     );
 
     Ok(())
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ---------------------------------------------------------------------------
@@ -365,7 +373,8 @@ fn hash_dir_recursive(base: &Path, current: &Path, map: &mut HashMap<String, Str
 /// Compute SHA-256 hashes of all files in `directory` and persist them as the
 /// Integrity_Baseline at `~/.local/share/linux-security-center/baselines/<dir-hash>.json`.
 #[tauri::command]
-pub fn set_integrity_baseline(app: AppHandle, directory: String) -> Result<(), String> {
+pub async fn set_integrity_baseline(app: AppHandle, directory: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
     let hashes = hash_directory(&directory);
     let bdir = baselines_dir(&app);
     fs::create_dir_all(&bdir).map_err(|e| format!("io_error:{e}"))?;
@@ -373,12 +382,14 @@ pub fn set_integrity_baseline(app: AppHandle, directory: String) -> Result<(), S
     let baseline_path = bdir.join(format!("{}.json", dir_hash(&directory)));
     let data = serde_json::to_string_pretty(&hashes).map_err(|e| format!("parse_error:{e}"))?;
     fs::write(&baseline_path, data).map_err(|e| format!("io_error:{e}"))
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 /// Recompute hashes for `directory`, diff against the stored baseline, log
 /// the result to the DB, and return an `IntegrityCheckResult`.
 #[tauri::command]
-pub fn run_integrity_check(app: AppHandle, directory: String) -> Result<IntegrityCheckResult, String> {
+pub async fn run_integrity_check(app: AppHandle, directory: String) -> Result<IntegrityCheckResult, String> {
+    tokio::task::spawn_blocking(move || {
     let bdir = baselines_dir(&app);
     let baseline_path = bdir.join(format!("{}.json", dir_hash(&directory)));
 
@@ -440,6 +451,7 @@ pub fn run_integrity_check(app: AppHandle, directory: String) -> Result<Integrit
     log_event(&app, Severity::Info, &summary);
 
     Ok(result)
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ---------------------------------------------------------------------------
@@ -447,7 +459,9 @@ pub fn run_integrity_check(app: AppHandle, directory: String) -> Result<Integrit
 // ---------------------------------------------------------------------------
 
 fn log_event(app: &AppHandle, severity: Severity, description: &str) {
-    if let Ok(conn) = init_db(app) {
+    let state = app.state::<db::DbState>();
+    let lock_result = state.0.lock();
+    if let Ok(conn) = lock_result {
         let record = LogRecord {
             id: Uuid::new_v4().to_string(),
             severity,

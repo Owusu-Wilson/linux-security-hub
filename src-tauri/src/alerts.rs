@@ -1,8 +1,8 @@
 use chrono::Utc;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
-use crate::db::{get_alerts_paginated, init_db, insert_alert, acknowledge_alert as db_acknowledge};
+use crate::db::{self, get_alerts_paginated, insert_alert, acknowledge_alert as db_acknowledge};
 use crate::types::{Alert, Severity};
 
 // ---------------------------------------------------------------------------
@@ -20,7 +20,9 @@ pub fn generate_alert(app: &AppHandle, severity: Severity, source_module: &str, 
         acknowledged: false,
     };
 
-    if let Ok(conn) = init_db(app) {
+    let state = app.state::<db::DbState>();
+    let lock_result = state.0.lock();
+    if let Ok(conn) = lock_result {
         let _ = insert_alert(&conn, &alert);
     }
 
@@ -34,14 +36,20 @@ pub fn generate_alert(app: &AppHandle, severity: Severity, source_module: &str, 
 /// Return a paginated list of alerts (page is 1-indexed, 50 per page),
 /// ordered by timestamp descending.
 #[tauri::command]
-pub fn get_alerts(app: AppHandle, page: u32) -> Result<Vec<Alert>, String> {
-    let conn = init_db(&app).map_err(|e| format!("db_error:{e}"))?;
-    get_alerts_paginated(&conn, page as i64).map_err(|e| format!("db_error:{e}"))
+pub async fn get_alerts(app: AppHandle, page: u32) -> Result<Vec<Alert>, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<db::DbState>();
+        let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+        get_alerts_paginated(&conn, page as i64).map_err(|e| format!("db_error:{e}"))
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 /// Mark an alert as acknowledged.
 #[tauri::command]
-pub fn acknowledge_alert(app: AppHandle, id: String) -> Result<(), String> {
-    let conn = init_db(&app).map_err(|e| format!("db_error:{e}"))?;
-    db_acknowledge(&conn, &id).map_err(|e| format!("db_error:{e}"))
+pub async fn acknowledge_alert(app: AppHandle, id: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<db::DbState>();
+        let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+        db_acknowledge(&conn, &id).map_err(|e| format!("db_error:{e}"))
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }

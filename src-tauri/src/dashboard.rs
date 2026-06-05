@@ -1,5 +1,5 @@
 use std::process::Command;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::db;
 use crate::types::DashboardStatus;
@@ -126,39 +126,44 @@ pub fn compute_security_score(
 ///
 /// _Requirements: 1.2, 1.6_
 #[tauri::command]
-pub fn get_dashboard_status(app_handle: AppHandle) -> Result<DashboardStatus, String> {
-    let firewall_enabled = check_firewall();
-    let vpn_connected = check_vpn();
-    let active_device_count = get_device_count();
+pub async fn get_dashboard_status(app: AppHandle) -> Result<DashboardStatus, String> {
+    tokio::task::spawn_blocking(move || {
+        let firewall_enabled = check_firewall();
+        let vpn_connected = check_vpn();
+        let active_device_count = get_device_count();
 
-    // Query the DB for unacknowledged high-severity alerts.
-    let high_alert_count = db::init_db(&app_handle)
-        .and_then(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT COUNT(*) FROM alerts WHERE severity = 'High' AND acknowledged = 0",
-            )?;
-            stmt.query_row([], |row| row.get::<_, u32>(0))
+        // Query the DB for unacknowledged high-severity alerts.
+        let state = app.state::<db::DbState>();
+        let high_alert_count = match state.0.lock() {
+            Ok(conn) => conn
+                .query_row(
+                    "SELECT COUNT(*) FROM alerts WHERE severity = 'High' AND acknowledged = 0",
+                    [],
+                    |row| row.get::<_, u32>(0),
+                )
+                .unwrap_or(0),
+            Err(_) => 0,
+        };
+
+        let no_world_writable = !has_world_writable_system_files();
+        let no_suspicious = !has_suspicious_services();
+
+        let security_score = compute_security_score(
+            firewall_enabled,
+            vpn_connected,
+            high_alert_count == 0,
+            no_world_writable,
+            no_suspicious,
+        );
+
+        Ok(DashboardStatus {
+            security_score,
+            firewall_enabled,
+            vpn_connected,
+            active_device_count,
+            high_alert_count,
         })
-        .unwrap_or(0);
-
-    let no_world_writable = !has_world_writable_system_files();
-    let no_suspicious = !has_suspicious_services();
-
-    let security_score = compute_security_score(
-        firewall_enabled,
-        vpn_connected,
-        high_alert_count == 0,
-        no_world_writable,
-        no_suspicious,
-    );
-
-    Ok(DashboardStatus {
-        security_score,
-        firewall_enabled,
-        vpn_connected,
-        active_device_count,
-        high_alert_count,
-    })
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ---------------------------------------------------------------------------

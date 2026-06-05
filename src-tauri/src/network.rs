@@ -1,11 +1,11 @@
-use crate::db::{aggregate_by_day, aggregate_by_hour, aggregate_by_connection, delete_network_usage, get_all_usage_records, init_db, insert_usage_record};
+use crate::db::{self, aggregate_by_day, aggregate_by_hour, aggregate_by_connection, delete_network_usage, get_all_usage_records, insert_usage_record};
 use crate::types::{ActiveConnection, DnsBlockEntry, FirewallStatus, NetworkDevice, NetworkInfo, NetworkInterfaceStats, NetworkUsageStats, OpenPort};
 use chrono::Utc;
 use oui_data::lookup;
 use std::collections::HashMap;
 use std::fs;
 use std::process::Command;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 const LSC_MARKER: &str = "# lsc-managed";
 const HOSTS_PATH: &str = "/etc/hosts";
@@ -141,7 +141,8 @@ pub fn parse_ip_neigh_output(output: &str) -> Vec<NetworkDevice> {
 }
 
 #[tauri::command]
-pub fn get_network_devices() -> Result<Vec<NetworkDevice>, String> {
+pub async fn get_network_devices() -> Result<Vec<NetworkDevice>, String> {
+    tokio::task::spawn_blocking(|| {
     let mut devices: Vec<NetworkDevice> = Vec::new();
     let mut seen_ips = std::collections::HashSet::new();
 
@@ -176,6 +177,7 @@ pub fn get_network_devices() -> Result<Vec<NetworkDevice>, String> {
     }
 
     Ok(devices)
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ── Active Connections ───────────────────────────────────────────────────────
@@ -236,7 +238,8 @@ fn extract_process_name(line: &str) -> String {
 }
 
 #[tauri::command]
-pub fn get_active_connections() -> Result<Vec<ActiveConnection>, String> {
+pub async fn get_active_connections() -> Result<Vec<ActiveConnection>, String> {
+    tokio::task::spawn_blocking(|| {
     let out = Command::new("ss")
         .args(["-tunap"])
         .output()
@@ -244,6 +247,7 @@ pub fn get_active_connections() -> Result<Vec<ActiveConnection>, String> {
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     Ok(parse_ss_tunap_output(&stdout))
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ── Open Ports ───────────────────────────────────────────────────────────────
@@ -293,7 +297,8 @@ fn extract_port(addr: &str) -> u16 {
 }
 
 #[tauri::command]
-pub fn get_open_ports() -> Result<Vec<OpenPort>, String> {
+pub async fn get_open_ports() -> Result<Vec<OpenPort>, String> {
+    tokio::task::spawn_blocking(|| {
     let out = Command::new("ss")
         .args(["-tlnp"])
         .output()
@@ -301,6 +306,7 @@ pub fn get_open_ports() -> Result<Vec<OpenPort>, String> {
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     Ok(parse_ss_tlnp_output(&stdout))
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ── Current Network Info ─────────────────────────────────────────────────────
@@ -321,7 +327,8 @@ fn classify_interface(name: &str) -> &'static str {
 }
 
 #[tauri::command]
-pub fn get_network_info() -> Result<NetworkInfo, String> {
+pub async fn get_network_info() -> Result<NetworkInfo, String> {
+    tokio::task::spawn_blocking(|| {
     // Step 1: find the default-route interface
     let route_out = Command::new("ip")
         .args(["route", "show", "default"])
@@ -362,12 +369,14 @@ pub fn get_network_info() -> Result<NetworkInfo, String> {
         network_name: iface,
         ip_address: ip,
     })
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ── Firewall ─────────────────────────────────────────────────────────────────
 
 #[tauri::command]
-pub fn toggle_firewall(enable: bool) -> Result<FirewallStatus, String> {
+pub async fn toggle_firewall(enable: bool) -> Result<FirewallStatus, String> {
+    tokio::task::spawn_blocking(move || {
     let arg = if enable { "enable" } else { "disable" };
     let result = Command::new("ufw").arg(arg).output();
 
@@ -378,6 +387,7 @@ pub fn toggle_firewall(enable: bool) -> Result<FirewallStatus, String> {
         Err(e) => Err(format!("io_error:ufw: {}", e)),
         Ok(_)  => Ok(FirewallStatus { enabled: enable }),
     }
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ── DNS Block List ────────────────────────────────────────────────────────────
@@ -410,13 +420,16 @@ fn parse_dns_block_entries(content: &str) -> Vec<DnsBlockEntry> {
 }
 
 #[tauri::command]
-pub fn get_dns_block_list() -> Result<Vec<DnsBlockEntry>, String> {
-    let content = read_hosts()?;
-    Ok(parse_dns_block_entries(&content))
+pub async fn get_dns_block_list() -> Result<Vec<DnsBlockEntry>, String> {
+    tokio::task::spawn_blocking(|| {
+        let content = read_hosts()?;
+        Ok(parse_dns_block_entries(&content))
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 #[tauri::command]
-pub fn add_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, String> {
+pub async fn add_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, String> {
+    tokio::task::spawn_blocking(move || {
     let mut content = read_hosts()?;
 
     let already_exists = content
@@ -432,10 +445,12 @@ pub fn add_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, String>
 
     let updated = read_hosts()?;
     Ok(parse_dns_block_entries(&updated))
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 #[tauri::command]
-pub fn remove_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, String> {
+pub async fn remove_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, String> {
+    tokio::task::spawn_blocking(move || {
     let content = read_hosts()?;
 
     let new_content: String = content
@@ -456,6 +471,7 @@ pub fn remove_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, Stri
     write_hosts(&new_content)?;
     let updated = read_hosts()?;
     Ok(parse_dns_block_entries(&updated))
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 // ── Network Usage ────────────────────────────────────────────────────────────
@@ -584,8 +600,10 @@ pub fn start_network_usage_collector(app_handle: AppHandle) {
                             bytes_sent: delta_sent,
                             bytes_received: delta_recv,
                         };
-                        if let Ok(db_conn) = init_db(&app_handle) {
-                            let _ = insert_usage_record(&db_conn, &record);
+                        let state = app_handle.state::<db::DbState>();
+                        let conn = state.0.lock().map_err(|e| format!("db_lock:{e}"));
+                        if let Ok(ref db_conn) = conn {
+                            let _ = insert_usage_record(db_conn, &record);
                         }
                     }
                 }
@@ -596,9 +614,11 @@ pub fn start_network_usage_collector(app_handle: AppHandle) {
 }
 
 #[tauri::command]
-pub fn get_network_usage(app: AppHandle) -> Result<NetworkUsageStats, String> {
-    let conn = init_db(&app).map_err(|e| format!("db_error:{e}"))?;
-    let records = get_all_usage_records(&conn).map_err(|e| format!("db_error:{e}"))?;
+pub async fn get_network_usage(app: AppHandle) -> Result<NetworkUsageStats, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<db::DbState>();
+        let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+        let records = get_all_usage_records(&conn).map_err(|e| format!("db_error:{e}"))?;
 
     let (daily, daily_total_sent, daily_total_received) = aggregate_by_hour(&records);
     let (weekly, weekly_total_sent, weekly_total_received) = aggregate_by_day(&records, 7);
@@ -617,20 +637,25 @@ pub fn get_network_usage(app: AppHandle) -> Result<NetworkUsageStats, String> {
         monthly_total_received,
         by_connection,
     })
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 #[tauri::command]
-pub fn reset_network_usage(app: AppHandle) -> Result<(), String> {
-    let conn = init_db(&app).map_err(|e| format!("db_error:{e}"))?;
-    delete_network_usage(&conn).map_err(|e| format!("db_error:{e}"))
+pub async fn reset_network_usage(app: AppHandle) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<db::DbState>();
+        let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+        delete_network_usage(&conn).map_err(|e| format!("db_error:{e}"))
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
 /// Return live per-interface stats by sampling /proc/net/dev twice (1 s apart).
 #[tauri::command]
-pub fn get_live_network_usage() -> Result<Vec<NetworkInterfaceStats>, String> {
-    let first = read_network_stats();
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    let second = read_network_stats();
+pub async fn get_live_network_usage() -> Result<Vec<NetworkInterfaceStats>, String> {
+    tokio::task::spawn_blocking(|| {
+        let first = read_network_stats();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let second = read_network_stats();
 
     let mut results = Vec::new();
     for (iface, (sent2, recv2, conn_type, ssid)) in second {
@@ -650,4 +675,5 @@ pub fn get_live_network_usage() -> Result<Vec<NetworkInterfaceStats>, String> {
     }
 
     Ok(results)
+    }).await.map_err(|e| format!("join_error:{e}"))?
 }

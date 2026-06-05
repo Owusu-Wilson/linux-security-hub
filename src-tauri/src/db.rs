@@ -1,8 +1,12 @@
 use rusqlite::{Connection, Result as SqlResult, params};
 use tauri::{AppHandle, Manager};
 use crate::types::{Alert, LogRecord, LogFilters, Severity};
+use std::sync::Mutex;
 
 const PAGE_SIZE: i64 = 50;
+
+/// Shared database connection managed by Tauri.
+pub struct DbState(pub Mutex<Connection>);
 
 /// Opens (or creates) the SQLite database at the app data directory and runs
 /// schema migrations.  The resolved path is typically
