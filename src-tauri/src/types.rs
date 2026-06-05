@@ -56,7 +56,29 @@ pub struct FirewallStatus {
 #[serde(rename_all = "camelCase")]
 pub struct DnsBlockEntry {
     pub domain: String,
+    pub category: String,
+    pub source: String,
+    pub enabled: bool,
     pub added_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DnsBlockCategory {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub enabled: bool,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DnsBlockStats {
+    pub mode: String, // "dnsmasq" | "hosts" | "none"
+    pub total_blocked: u32,
+    pub categories: Vec<DnsBlockCategory>,
+    pub needs_setup: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

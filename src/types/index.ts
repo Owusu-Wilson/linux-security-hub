@@ -44,7 +44,25 @@ export interface FirewallStatus {
 
 export interface DnsBlockEntry {
   domain: string;
+  category: string;
+  source: string;
+  enabled: boolean;
   addedAt: string; // ISO timestamp
+}
+
+export interface DnsBlockCategory {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  count: number;
+}
+
+export interface DnsBlockStats {
+  mode: 'dnsmasq' | 'hosts' | 'none';
+  totalBlocked: number;
+  categories: DnsBlockCategory[];
+  needsSetup: boolean;
 }
 
 export interface ScanProgress {

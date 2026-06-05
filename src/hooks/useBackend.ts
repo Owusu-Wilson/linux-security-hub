@@ -7,6 +7,7 @@ import type {
   OpenPort,
   FirewallStatus,
   DnsBlockEntry,
+  DnsBlockStats,
   NetworkUsageStats,
   NetworkInterfaceStats,
   ScanResult,
@@ -42,14 +43,29 @@ export const getOpenPorts = () =>
 export const toggleFirewall = (enable: boolean) =>
   invoke<FirewallStatus>('toggle_firewall', { enable });
 
-export const getDnsBlockList = () =>
-  invoke<DnsBlockEntry[]>('get_dns_block_list');
+export const getDnsBlockList = (category?: string) =>
+  invoke<DnsBlockEntry[]>('get_dns_block_list', { category });
 
-export const addDnsBlockEntry = (domain: string) =>
-  invoke<DnsBlockEntry[]>('add_dns_block_entry', { domain });
+export const getDnsBlockStats = () =>
+  invoke<DnsBlockStats>('get_dns_block_stats');
+
+export const checkDnsPrivileges = () =>
+  invoke<boolean>('check_dns_privileges');
+
+export const setupDnsPrivileges = () =>
+  invoke<DnsBlockStats>('setup_dns_privileges');
+
+export const addDnsBlockEntry = (domain: string, category?: string) =>
+  invoke<DnsBlockEntry[]>('add_dns_block_entry', { domain, category });
 
 export const removeDnsBlockEntry = (domain: string) =>
   invoke<DnsBlockEntry[]>('remove_dns_block_entry', { domain });
+
+export const toggleDnsCategory = (category: string, enabled: boolean) =>
+  invoke<DnsBlockStats>('toggle_dns_category', { category, enabled });
+
+export const importDnsBlocklist = (category: string) =>
+  invoke<DnsBlockStats>('import_dns_blocklist', { category });
 
 // Network Usage
 export const getNetworkUsage = () =>

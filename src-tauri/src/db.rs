@@ -73,6 +73,20 @@ pub fn init_db(app_handle: &AppHandle) -> SqlResult<Connection> {
         conn.execute("PRAGMA user_version = 1", [])?;
     }
 
+    if version < 2 {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS dns_block_entries (
+                domain    TEXT PRIMARY KEY,
+                category  TEXT NOT NULL DEFAULT 'custom',
+                source    TEXT NOT NULL DEFAULT 'manual',
+                enabled   INTEGER NOT NULL DEFAULT 1,
+                added_at  TEXT NOT NULL
+            )",
+            [],
+        )?;
+        conn.execute("PRAGMA user_version = 2", [])?;
+    }
+
     Ok(conn)
 }
 
@@ -400,6 +414,111 @@ pub fn str_to_severity(s: &str) -> Severity {
         "Medium" => Severity::Medium,
         _ => Severity::Info,
     }
+}
+
+// ---------------------------------------------------------------------------
+// DNS Block CRUD
+// ---------------------------------------------------------------------------
+
+pub fn upsert_dns_block_entry(conn: &Connection, entry: &crate::types::DnsBlockEntry) -> SqlResult<()> {
+    conn.execute(
+        "INSERT INTO dns_block_entries (domain, category, source, enabled, added_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(domain) DO UPDATE SET
+             category = excluded.category,
+             source = excluded.source,
+             enabled = excluded.enabled",
+        params![
+            entry.domain,
+            entry.category,
+            entry.source,
+            entry.enabled as i32,
+            entry.added_at,
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn get_dns_block_entries(conn: &Connection, category: Option<&str>, enabled_only: bool) -> SqlResult<Vec<crate::types::DnsBlockEntry>> {
+    let mut sql = String::from(
+        "SELECT domain, category, source, enabled, added_at FROM dns_block_entries WHERE 1=1"
+    );
+    let mut values: Vec<String> = Vec::new();
+    if let Some(cat) = category {
+        sql.push_str(" AND category = ?");
+        values.push(cat.to_string());
+    }
+    if enabled_only {
+        sql.push_str(" AND enabled = 1");
+    }
+    sql.push_str(" ORDER BY domain");
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), |row| {
+        Ok(crate::types::DnsBlockEntry {
+            domain: row.get(0)?,
+            category: row.get(1)?,
+            source: row.get(2)?,
+            enabled: row.get::<_, i32>(3)? != 0,
+            added_at: row.get(4)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn get_dns_block_categories(conn: &Connection) -> SqlResult<Vec<crate::types::DnsBlockCategory>> {
+    let mut stmt = conn.prepare(
+        "SELECT category, COUNT(*) as cnt, SUM(enabled) as active
+         FROM dns_block_entries
+         GROUP BY category
+         ORDER BY category"
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let cat: String = row.get(0)?;
+        let count: u32 = row.get(1)?;
+        let active: i64 = row.get(2)?;
+        let (name, description) = match cat.as_str() {
+            "ads" => ("Ads", "Advertising and pop-up domains"),
+            "malware" => ("Malware", "Known malicious and phishing domains"),
+            "tracking" => ("Tracking", "Analytics and tracking domains"),
+            "social" => ("Social", "Social media tracking and widgets"),
+            "custom" => ("Custom", "Manually added domains"),
+            _ => ("Other", "Uncategorized blocked domains"),
+        };
+        Ok(crate::types::DnsBlockCategory {
+            id: cat.clone(),
+            name: name.to_string(),
+            description: description.to_string(),
+            enabled: active > 0,
+            count,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn set_dns_category_enabled(conn: &Connection, category: &str, enabled: bool) -> SqlResult<()> {
+    conn.execute(
+        "UPDATE dns_block_entries SET enabled = ?1 WHERE category = ?2",
+        params![enabled as i32, category],
+    )?;
+    Ok(())
+}
+
+pub fn delete_dns_block_entry(conn: &Connection, domain: &str) -> SqlResult<()> {
+    conn.execute(
+        "DELETE FROM dns_block_entries WHERE domain = ?1",
+        params![domain],
+    )?;
+    Ok(())
+}
+
+pub fn get_dns_block_enabled_count(conn: &Connection) -> SqlResult<u32> {
+    let count: u32 = conn.query_row(
+        "SELECT COUNT(*) FROM dns_block_entries WHERE enabled = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(count)
 }
 
 // ---------------------------------------------------------------------------
