@@ -30,6 +30,8 @@ fn is_service_enabled(name: &str) -> bool {
 }
 
 /// Return all systemd services with their current state and startup status.
+/// Deduplicates by unit name — `list-units` can emit the same unit more than
+/// once (e.g. loaded instance + template stub).
 #[tauri::command]
 pub fn get_services() -> Result<Vec<ServiceInfo>, String> {
     let output = Command::new("systemctl")
@@ -49,6 +51,7 @@ pub fn get_services() -> Result<Vec<ServiceInfo>, String> {
     }
 
     let text = String::from_utf8_lossy(&output.stdout);
+    let mut seen = std::collections::HashSet::new();
     let mut services: Vec<ServiceInfo> = Vec::new();
 
     for line in text.lines() {
@@ -57,7 +60,15 @@ pub fn get_services() -> Result<Vec<ServiceInfo>, String> {
             continue;
         }
         if let Some((unit, load, active, sub, description)) = parse_service_unit_line(line) {
-            // Strip the .service suffix for the name
+            // Skip bare template units (e.g. "getty@.service")
+            if unit.ends_with("@.service") {
+                continue;
+            }
+            // Deduplicate by full unit name
+            if !seen.insert(unit.clone()) {
+                continue;
+            }
+            // Strip the .service suffix for the display name
             let name = unit
                 .strip_suffix(".service")
                 .unwrap_or(&unit)

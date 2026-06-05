@@ -144,3 +144,49 @@ export interface LogFilters {
   to?: string;
   keyword?: string;
 }
+
+export interface NetworkUsageRecord {
+  id: string;
+  timestamp: string;
+  interfaceName: string;
+  connectionType: string;
+  ssid?: string;
+  bytesSent: number;
+  bytesReceived: number;
+}
+
+export interface NetworkUsageAggregated {
+  label: string;
+  bytesSent: number;
+  bytesReceived: number;
+}
+
+export interface ConnectionUsageSummary {
+  connectionType: string;
+  ssid?: string;
+  totalSent: number;
+  totalReceived: number;
+}
+
+export interface NetworkUsageStats {
+  daily: NetworkUsageAggregated[];
+  weekly: NetworkUsageAggregated[];
+  monthly: NetworkUsageAggregated[];
+  dailyTotalSent: number;
+  dailyTotalReceived: number;
+  weeklyTotalSent: number;
+  weeklyTotalReceived: number;
+  monthlyTotalSent: number;
+  monthlyTotalReceived: number;
+  byConnection: ConnectionUsageSummary[];
+}
+
+export interface NetworkInterfaceStats {
+  interfaceName: string;
+  connectionType: string;
+  ssid?: string;
+  bytesSent: number;
+  bytesReceived: number;
+  bytesSentPerSec: number;
+  bytesReceivedPerSec: number;
+}

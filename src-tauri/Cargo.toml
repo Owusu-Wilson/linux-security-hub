@@ -29,6 +29,7 @@ chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.10"
 oui-data = "0.2"
 dirs-next = "2"
+rand = "0.8"
 
 [dev-dependencies]
 proptest = "1"

@@ -1,8 +1,81 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { getServices, getProcesses, setServiceStartup } from '../hooks/useBackend';
 import type { ServiceInfo, ProcessInfo } from '../types';
 
 type Tab = 'services' | 'processes';
+type StateFilter = 'all' | 'active' | 'inactive';
+
+// ---------------------------------------------------------------------------
+// Well-known services — logo from Simple Icons via jsDelivr CDN
+// ---------------------------------------------------------------------------
+interface KnownService {
+  /** substring to match against the systemd unit name (lowercase) */
+  match: string;
+  label: string;
+  /** Simple Icons slug — https://simpleicons.org */
+  icon: string;
+  /** brand hex color */
+  color: string;
+}
+
+const KNOWN_SERVICES: KnownService[] = [
+  { match: 'apache2',    label: 'Apache',      icon: 'apache',         color: '#D22128' },
+  { match: 'httpd',      label: 'Apache',      icon: 'apache',         color: '#D22128' },
+  { match: 'nginx',      label: 'Nginx',       icon: 'nginx',          color: '#009639' },
+  { match: 'docker',     label: 'Docker',      icon: 'docker',         color: '#2496ED' },
+  { match: 'bluetooth',  label: 'Bluetooth',   icon: 'bluetooth',      color: '#0082FC' },
+  { match: 'mysql',      label: 'MySQL',       icon: 'mysql',          color: '#4479A1' },
+  { match: 'mariadb',    label: 'MariaDB',     icon: 'mariadb',        color: '#003545' },
+  { match: 'postgresql', label: 'PostgreSQL',  icon: 'postgresql',     color: '#4169E1' },
+  { match: 'redis',      label: 'Redis',       icon: 'redis',          color: '#FF4438' },
+  { match: 'mongodb',    label: 'MongoDB',     icon: 'mongodb',        color: '#47A248' },
+  { match: 'ssh',        label: 'SSH',         icon: 'openssh',        color: '#000000' },
+  { match: 'sshd',       label: 'SSH',         icon: 'openssh',        color: '#000000' },
+  { match: 'ufw',        label: 'UFW',         icon: 'ubuntu',         color: '#E95420' },
+  { match: 'firewalld',  label: 'Firewalld',   icon: 'redhat',         color: '#EE0000' },
+  { match: 'cups',       label: 'CUPS',        icon: 'linux',          color: '#FCC624' },
+  { match: 'avahi',      label: 'Avahi',       icon: 'linux',          color: '#FCC624' },
+  { match: 'NetworkManager', match2: 'networkmanager', label: 'NetworkManager', icon: 'gnome', color: '#4A86CF' },
+  { match: 'snapd',      label: 'Snapd',       icon: 'snapcraft',      color: '#82BEA0' },
+  { match: 'flatpak',    label: 'Flatpak',     icon: 'flatpak',        color: '#4A90D9' },
+  { match: 'containerd', label: 'containerd',  icon: 'containerd',     color: '#575757' },
+  { match: 'podman',     label: 'Podman',      icon: 'podman',         color: '#892CA0' },
+  { match: 'tor',        label: 'Tor',         icon: 'torproject',     color: '#7D4698' },
+  { match: 'openvpn',    label: 'OpenVPN',     icon: 'openvpn',        color: '#EA7E20' },
+  { match: 'wireguard',  label: 'WireGuard',   icon: 'wireguard',      color: '#88171A' },
+  { match: 'cron',       label: 'Cron',        icon: 'linux',          color: '#FCC624' },
+  { match: 'systemd-resolved', label: 'DNS Resolver', icon: 'linux',   color: '#FCC624' },
+  { match: 'gdm',        label: 'GDM',         icon: 'gnome',          color: '#4A86CF' },
+  { match: 'lightdm',    label: 'LightDM',     icon: 'linux',          color: '#FCC624' },
+  { match: 'pulseaudio', label: 'PulseAudio',  icon: 'pulseaudio',     color: '#F07D00' },
+  { match: 'pipewire',   label: 'PipeWire',    icon: 'linux',          color: '#FCC624' },
+  { match: 'smbd',       label: 'Samba',       icon: 'samba',          color: '#CC0000' },
+  { match: 'nmbd',       label: 'Samba',       icon: 'samba',          color: '#CC0000' },
+  { match: 'vsftpd',     label: 'vsftpd',      icon: 'linux',          color: '#FCC624' },
+  { match: 'postfix',    label: 'Postfix',     icon: 'linux',          color: '#FCC624' },
+  { match: 'fail2ban',   label: 'Fail2ban',    icon: 'linux',          color: '#FCC624' },
+  { match: 'elasticsearch', label: 'Elasticsearch', icon: 'elasticsearch', color: '#005571' },
+  { match: 'kibana',     label: 'Kibana',      icon: 'kibana',         color: '#005571' },
+  { match: 'grafana',    label: 'Grafana',     icon: 'grafana',        color: '#F46800' },
+  { match: 'prometheus', label: 'Prometheus',  icon: 'prometheus',     color: '#E6522C' },
+  { match: 'jenkins',    label: 'Jenkins',     icon: 'jenkins',        color: '#D24939' },
+  { match: 'gitlab',     label: 'GitLab',      icon: 'gitlab',         color: '#FC6D26' },
+] as (KnownService & { match2?: string })[];
+
+function simpleIconUrl(slug: string) {
+  return `https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/${slug}.svg`;
+}
+
+function matchKnown(name: string): (KnownService & { match2?: string }) | undefined {
+  const lower = name.toLowerCase();
+  return (KNOWN_SERVICES as (KnownService & { match2?: string })[]).find(
+    (k) => lower.includes(k.match.toLowerCase()) || (k.match2 && lower.includes(k.match2.toLowerCase()))
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
 
 const ServicesMonitoring = () => {
   const [activeTab, setActiveTab] = useState<Tab>('services');
@@ -10,6 +83,7 @@ const ServicesMonitoring = () => {
   const [services, setServices] = useState<ServiceInfo[]>([]);
   const [servicesLoading, setServicesLoading] = useState(false);
   const [servicesError, setServicesError] = useState<string | null>(null);
+  const [stateFilter, setStateFilter] = useState<StateFilter>('all');
 
   const [processes, setProcesses] = useState<ProcessInfo[]>([]);
   const [processesLoading, setProcessesLoading] = useState(false);
@@ -57,6 +131,19 @@ const ServicesMonitoring = () => {
     }
   };
 
+  // Split into featured (known) and regular
+  const featuredServices = useMemo(
+    () => services.filter((s) => matchKnown(s.name)),
+    [services]
+  );
+
+  const filteredServices = useMemo(() => {
+    const regular = services.filter((s) => !matchKnown(s.name));
+    if (stateFilter === 'all') return regular;
+    if (stateFilter === 'active') return regular.filter((s) => s.activeState === 'active');
+    return regular.filter((s) => s.activeState !== 'active');
+  }, [services, stateFilter]);
+
   const tabs: { id: Tab; label: string }[] = [
     { id: 'services', label: 'Services' },
     { id: 'processes', label: 'Processes' },
@@ -66,21 +153,18 @@ const ServicesMonitoring = () => {
     <div style={{ padding: '24px', color: '#e2e8f0' }}>
       <h2 style={{ margin: '0 0 20px', fontSize: '20px', fontWeight: 600 }}>Services & Processes</h2>
 
+      {/* Tab header */}
       <div style={{ display: 'flex', gap: '4px', marginBottom: '24px', borderBottom: '1px solid #2d3748' }}>
         {tabs.map((t) => (
           <button
             key={t.id}
             onClick={() => setActiveTab(t.id)}
             style={{
-              padding: '8px 20px',
-              background: 'none',
-              border: 'none',
+              padding: '8px 20px', background: 'none', border: 'none',
               borderBottom: activeTab === t.id ? '2px solid #6366f1' : '2px solid transparent',
               color: activeTab === t.id ? '#6366f1' : '#94a3b8',
-              cursor: 'pointer',
-              fontSize: '14px',
-              fontWeight: activeTab === t.id ? 600 : 400,
-              marginBottom: '-1px',
+              cursor: 'pointer', fontSize: '14px',
+              fontWeight: activeTab === t.id ? 600 : 400, marginBottom: '-1px',
             }}
           >
             {t.label}
@@ -88,44 +172,80 @@ const ServicesMonitoring = () => {
         ))}
       </div>
 
-      {/* Services Tab */}
+      {/* ── Services Tab ── */}
       {activeTab === 'services' && (
         <div>
           {servicesLoading && <div style={{ color: '#94a3b8', fontSize: '14px' }}>Loading services…</div>}
           {servicesError && <ErrorBox msg={servicesError} />}
+
           {!servicesLoading && !servicesError && (
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid #2d3748', color: '#94a3b8' }}>
-                  <th style={{ textAlign: 'left', padding: '8px 12px' }}>Name</th>
-                  <th style={{ textAlign: 'left', padding: '8px 12px' }}>Description</th>
-                  <th style={{ textAlign: 'left', padding: '8px 12px' }}>State</th>
-                  <th style={{ textAlign: 'left', padding: '8px 12px' }}>Startup</th>
-                </tr>
-              </thead>
-              <tbody>
-                {services.map((s) => (
-                  <tr key={s.name} style={{ borderBottom: '1px solid #1e2535' }}>
-                    <td style={{ padding: '8px 12px', fontFamily: 'monospace', fontSize: '12px' }}>{s.name}</td>
-                    <td style={{ padding: '8px 12px', color: '#94a3b8', maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.description}</td>
-                    <td style={{ padding: '8px 12px' }}>
-                      <StateBadge active={s.activeState} sub={s.subState} />
-                    </td>
-                    <td style={{ padding: '8px 12px' }}>
-                      <Toggle
-                        enabled={s.enabledAtStartup}
-                        onChange={() => handleToggleStartup(s.name, s.enabledAtStartup)}
-                      />
-                    </td>
-                  </tr>
+            <>
+              {/* Featured / well-known services */}
+              {featuredServices.length > 0 && (
+                <div style={{ marginBottom: '32px' }}>
+                  <div style={{ fontSize: '12px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '12px' }}>
+                    Installed Services
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
+                    {featuredServices.map((s) => (
+                      <FeaturedCard key={s.name} service={s} onToggleStartup={handleToggleStartup} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Filter bar */}
+              <div style={{ display: 'flex', gap: '6px', marginBottom: '14px' }}>
+                {(['all', 'active', 'inactive'] as StateFilter[]).map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => setStateFilter(f)}
+                    style={{
+                      padding: '5px 14px', borderRadius: '20px', border: 'none', cursor: 'pointer',
+                      fontSize: '12px', fontWeight: 500,
+                      background: stateFilter === f ? '#6366f1' : '#1e2535',
+                      color: stateFilter === f ? '#fff' : '#94a3b8',
+                    }}
+                  >
+                    {f.charAt(0).toUpperCase() + f.slice(1)}
+                  </button>
                 ))}
-              </tbody>
-            </table>
+                <span style={{ marginLeft: 'auto', fontSize: '12px', color: '#4b5563', alignSelf: 'center' }}>
+                  {filteredServices.length} services
+                </span>
+              </div>
+
+              {/* Regular services table */}
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid #2d3748', color: '#94a3b8' }}>
+                    <th style={{ textAlign: 'left', padding: '8px 12px' }}>Name</th>
+                    <th style={{ textAlign: 'left', padding: '8px 12px' }}>Description</th>
+                    <th style={{ textAlign: 'left', padding: '8px 12px' }}>State</th>
+                    <th style={{ textAlign: 'left', padding: '8px 12px' }}>Startup</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredServices.map((s) => (
+                    <tr key={s.name} style={{ borderBottom: '1px solid #1e2535' }}>
+                      <td style={{ padding: '8px 12px', fontFamily: 'monospace', fontSize: '12px' }}>{s.name}</td>
+                      <td style={{ padding: '8px 12px', color: '#94a3b8', maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.description}</td>
+                      <td style={{ padding: '8px 12px' }}>
+                        <StateBadge active={s.activeState} sub={s.subState} />
+                      </td>
+                      <td style={{ padding: '8px 12px' }}>
+                        <Toggle enabled={s.enabledAtStartup} onChange={() => handleToggleStartup(s.name, s.enabledAtStartup)} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
           )}
         </div>
       )}
 
-      {/* Processes Tab */}
+      {/* ── Processes Tab ── */}
       {activeTab === 'processes' && (
         <div>
           {processesLoading && <div style={{ color: '#94a3b8', fontSize: '14px' }}>Loading processes…</div>}
@@ -143,13 +263,7 @@ const ServicesMonitoring = () => {
               </thead>
               <tbody>
                 {processes.map((p) => (
-                  <tr
-                    key={p.pid}
-                    style={{
-                      borderBottom: '1px solid #1e2535',
-                      background: p.suspicious ? 'rgba(239,68,68,0.05)' : 'transparent',
-                    }}
-                  >
+                  <tr key={p.pid} style={{ borderBottom: '1px solid #1e2535', background: p.suspicious ? 'rgba(239,68,68,0.05)' : 'transparent' }}>
                     <td style={{ padding: '8px 12px', color: '#94a3b8', fontFamily: 'monospace' }}>{p.pid}</td>
                     <td style={{ padding: '8px 12px', fontFamily: 'monospace' }}>
                       {p.name}
@@ -159,9 +273,7 @@ const ServicesMonitoring = () => {
                         </span>
                       )}
                     </td>
-                    <td style={{ padding: '8px 12px', color: p.cpuPercent > 50 ? '#f97316' : '#e2e8f0' }}>
-                      {p.cpuPercent.toFixed(1)}%
-                    </td>
+                    <td style={{ padding: '8px 12px', color: p.cpuPercent > 50 ? '#f97316' : '#e2e8f0' }}>{p.cpuPercent.toFixed(1)}%</td>
                     <td style={{ padding: '8px 12px', color: '#94a3b8' }}>{formatBytes(p.memoryRss)}</td>
                     <td style={{ padding: '8px 12px', fontFamily: 'monospace', fontSize: '11px', color: '#64748b', maxWidth: '260px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {p.cmdline || '—'}
@@ -176,6 +288,116 @@ const ServicesMonitoring = () => {
     </div>
   );
 };
+
+// ---------------------------------------------------------------------------
+// Featured service card — square logo + name + state dot
+// ---------------------------------------------------------------------------
+const FeaturedCard = ({
+  service,
+  onToggleStartup,
+}: {
+  service: ServiceInfo;
+  onToggleStartup: (name: string, current: boolean) => void;
+}) => {
+  const known = matchKnown(service.name)!;
+  const isRunning = service.activeState === 'active' && service.subState === 'running';
+  const dotColor = isRunning ? '#22c55e' : service.activeState === 'failed' ? '#ef4444' : '#4b5563';
+
+  return (
+    <div
+      style={{
+        width: '96px',
+        background: '#1e2535',
+        borderRadius: '12px',
+        padding: '14px 8px 10px',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: '8px',
+        border: '1px solid #2d3748',
+        position: 'relative',
+      }}
+    >
+      {/* State dot */}
+      <span
+        title={`${service.activeState}/${service.subState}`}
+        style={{
+          position: 'absolute', top: '8px', right: '8px',
+          width: '7px', height: '7px', borderRadius: '50%',
+          background: dotColor,
+        }}
+      />
+
+      {/* Logo */}
+      <div
+        style={{
+          width: '52px', height: '52px', borderRadius: '10px',
+          background: `${known.color}18`,
+          border: `1px solid ${known.color}44`,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          overflow: 'hidden',
+        }}
+      >
+        <img
+          src={simpleIconUrl(known.icon)}
+          alt={known.label}
+          width={30}
+          height={30}
+          style={{ filter: `invert(1) sepia(1) saturate(5) hue-rotate(${hueFromHex(known.color)}deg)`, opacity: 0.9 }}
+          onError={(e) => {
+            // fallback: show first letter
+            (e.currentTarget as HTMLImageElement).style.display = 'none';
+            const parent = e.currentTarget.parentElement;
+            if (parent && !parent.querySelector('.fallback-letter')) {
+              const span = document.createElement('span');
+              span.className = 'fallback-letter';
+              span.textContent = known.label[0].toUpperCase();
+              span.style.cssText = `font-size:22px;font-weight:700;color:${known.color}`;
+              parent.appendChild(span);
+            }
+          }}
+        />
+      </div>
+
+      {/* Name */}
+      <span style={{ fontSize: '11px', fontWeight: 600, color: '#cbd5e1', textAlign: 'center', lineHeight: 1.2 }}>
+        {known.label}
+      </span>
+
+      {/* Startup toggle */}
+      <button
+        onClick={() => onToggleStartup(service.name, service.enabledAtStartup)}
+        title={service.enabledAtStartup ? 'Disable at startup' : 'Enable at startup'}
+        style={{
+          width: '30px', height: '16px', borderRadius: '8px',
+          background: service.enabledAtStartup ? '#6366f1' : '#374151',
+          border: 'none', cursor: 'pointer', position: 'relative',
+        }}
+      >
+        <span style={{
+          position: 'absolute', top: '2px',
+          left: service.enabledAtStartup ? '15px' : '2px',
+          width: '12px', height: '12px', borderRadius: '50%',
+          background: '#fff', transition: 'left 0.15s',
+        }} />
+      </button>
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Very rough hue rotation so the white SVG tints toward the brand color */
+function hueFromHex(hex: string): number {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  // atan2-based hue in degrees
+  const hue = Math.round(Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * (180 / Math.PI));
+  return (hue + 360) % 360;
+}
 
 const ErrorBox = ({ msg }: { msg: string }) => (
   <div style={{ padding: '10px 14px', background: '#3b1f1f', border: '1px solid #ef4444', borderRadius: '6px', color: '#ef4444', fontSize: '13px', marginBottom: '12px' }}>
@@ -198,28 +420,15 @@ const Toggle = ({ enabled, onChange }: { enabled: boolean; onChange: () => void 
   <button
     onClick={onChange}
     style={{
-      width: '36px',
-      height: '20px',
-      borderRadius: '10px',
+      width: '36px', height: '20px', borderRadius: '10px',
       background: enabled ? '#6366f1' : '#374151',
-      border: 'none',
-      cursor: 'pointer',
-      position: 'relative',
-      transition: 'background 0.2s',
+      border: 'none', cursor: 'pointer', position: 'relative', transition: 'background 0.2s',
     }}
   >
-    <span
-      style={{
-        position: 'absolute',
-        top: '3px',
-        left: enabled ? '18px' : '3px',
-        width: '14px',
-        height: '14px',
-        borderRadius: '50%',
-        background: '#fff',
-        transition: 'left 0.2s',
-      }}
-    />
+    <span style={{
+      position: 'absolute', top: '3px', left: enabled ? '18px' : '3px',
+      width: '14px', height: '14px', borderRadius: '50%', background: '#fff', transition: 'left 0.2s',
+    }} />
   </button>
 );
 

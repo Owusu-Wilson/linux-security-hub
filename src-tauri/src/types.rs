@@ -206,3 +206,61 @@ pub struct LogFilters {
     pub to: Option<String>,
     pub keyword: Option<String>,
 }
+
+// ── Network Usage ────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkUsageRecord {
+    pub id: String,
+    pub timestamp: String,
+    pub interface_name: String,
+    pub connection_type: String,
+    pub ssid: Option<String>,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkUsageStats {
+    pub daily: Vec<NetworkUsageAggregated>,
+    pub weekly: Vec<NetworkUsageAggregated>,
+    pub monthly: Vec<NetworkUsageAggregated>,
+    pub daily_total_sent: u64,
+    pub daily_total_received: u64,
+    pub weekly_total_sent: u64,
+    pub weekly_total_received: u64,
+    pub monthly_total_sent: u64,
+    pub monthly_total_received: u64,
+    pub by_connection: Vec<ConnectionUsageSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkUsageAggregated {
+    pub label: String,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionUsageSummary {
+    pub connection_type: String,
+    pub ssid: Option<String>,
+    pub total_sent: u64,
+    pub total_received: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkInterfaceStats {
+    pub interface_name: String,
+    pub connection_type: String,
+    pub ssid: Option<String>,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub bytes_sent_per_sec: u64,
+    pub bytes_received_per_sec: u64,
+}

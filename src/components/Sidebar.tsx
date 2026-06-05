@@ -1,73 +1,78 @@
-import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
-  LayoutDashboard,
+  ShieldCheck,
+  Fingerprint,
+  Activity,
   Network,
-  FileSearch,
   Users,
-  Cpu,
-  KeyRound,
-  Bell,
-  ScrollText,
+  Lock,
+  Check
 } from 'lucide-react';
-import { useSecurityStore } from '../store/useSecurityStore';
 
-interface NavItem {
-  path: string;
-  label: string;
-  icon: React.ReactNode;
-}
-
-const NAV_ITEMS: NavItem[] = [
-  { path: '/',         label: 'Status',    icon: <LayoutDashboard size={26} /> },
-  { path: '/network',  label: 'Network',   icon: <Network size={26} /> },
-  { path: '/files',    label: 'Files',     icon: <FileSearch size={26} /> },
-  { path: '/users',    label: 'Users',     icon: <Users size={26} /> },
-  { path: '/services', label: 'Services',  icon: <Cpu size={26} /> },
-  { path: '/vpn',      label: 'VPN',       icon: <KeyRound size={26} /> },
-  { path: '/alerts',   label: 'Alerts',    icon: <Bell size={26} /> },
-  { path: '/logs',     label: 'Logs',      icon: <ScrollText size={26} /> },
+const NAV_ITEMS = [
+  { path: '/',         label: 'Status',      icon: ShieldCheck, hasCheck: true },
+  { path: '/network',  label: 'Network',     icon: Network, badge: 'NEW' },
+  { path: '/files',    label: 'Files',       icon: Fingerprint },
+  { path: '/users',    label: 'Users',       icon: Users },
+  { path: '/services', label: 'Services',    icon: Activity },
+  { path: '/vpn',      label: 'VPN',         icon: Lock },
+  { path: '/alerts',   label: 'Alerts',      icon: Activity },
 ];
 
-const COLLAPSE_WIDTH = 900;
-
 const Sidebar = () => {
-  const [collapsed, setCollapsed] = useState(window.innerWidth < COLLAPSE_WIDTH);
-  const highAlertCount = useSecurityStore((s) => s.highAlertCount);
-
-  useEffect(() => {
-    const handleResize = () => setCollapsed(window.innerWidth < COLLAPSE_WIDTH);
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
   return (
-    <nav
-      className={`sidebar${collapsed ? ' sidebar--collapsed' : ''}`}
-      aria-label="Main navigation"
-    >
-      <ul className="sidebar-nav">
-        {NAV_ITEMS.map(({ path, label, icon }) => (
-          <li key={path} className="sidebar-nav-item">
-            <NavLink
-              to={path}
-              end={path === '/'}
-              className={({ isActive }) =>
-                `sidebar-link${isActive ? ' sidebar-link--active' : ''}`
-              }
-              title={label}
-            >
-              <span className="sidebar-icon">
-                {icon}
-                {path === '/alerts' && highAlertCount > 0 && (
-                  <span className="sidebar-alert-dot" />
+    <nav className="w-[115px] bg-[#1c2230] flex flex-col items-center py-5 flex-shrink-0 relative overflow-y-auto overflow-x-hidden border-r border-[#202736]">
+      {NAV_ITEMS.map(({ path, label, icon: Icon, hasCheck, badge }) => (
+        <NavLink
+          key={path}
+          to={path}
+          end={path === '/'}
+          className={({ isActive }) =>
+            `flex flex-col items-center justify-center w-23.75 h-20 rounded-xl mb-3 transition-colors relative ${
+              isActive 
+                ? 'bg-[#293244] text-white' 
+                : 'text-[#8a95a5] hover:bg-[#202736] hover:text-white'
+            }`
+          }
+        >
+          {({ isActive }) => (
+            <>
+              {badge && (
+                <div className="absolute top-1 right-1 bg-[#00a355] text-white text-[9px] font-bold px-1.5 py-0.5 rounded-sm tracking-wider">
+                  {badge}
+                </div>
+              )}
+              <div className="relative mb-1.5">
+                <Icon size={26} strokeWidth={1.5} className={isActive ? 'text-white' : 'text-[#8a95a5]'} />
+                {hasCheck && (
+                  <div className="absolute -bottom-0.5 -right-0.5 w-[14px] h-[14px] bg-[#00a355] rounded-full flex items-center justify-center border-2 border-[#1c2230]">
+                    <Check size={8} strokeWidth={4} className="text-white" />
+                  </div>
                 )}
-              </span>
-              <span className="sidebar-label">{label}</span>
-            </NavLink>
-          </li>
-        ))}
-      </ul>
+              </div>
+              <span className="text-[13px] font-medium tracking-wide">{label}</span>
+            </>
+          )}
+        </NavLink>
+      ))}
+
+      <div className="mt-auto w-full px-3 flex flex-col gap-4">
+        <NavLink
+            to="/logs"
+            className="flex flex-col items-center justify-center w-full h-[80px] rounded-xl hover:bg-[#202736] text-[#8a95a5] hover:text-white transition-colors"
+        >
+             <div className="flex flex-wrap w-[18px] h-[18px] gap-[2px] mb-1.5">
+                 {[...Array(9)].map((_, i) => (
+                    <div key={i} className="w-[4px] h-[4px] border border-current"></div>
+                 ))}
+             </div>
+             <span className="text-[13px] font-medium tracking-wide">More apps</span>
+        </NavLink>
+        <button className="w-fit self-center  bg-[#00a355] hover:bg-[#00c566] text-white text-[12px] font-bold tracking-wider px-3 rounded shadow-lg transition-colors">
+          GO PREMIUM
+        </button>
+
+      </div>
     </nav>
   );
 };

@@ -17,6 +17,8 @@ pub fn run() {
             // Initialise the database on startup so tables exist before any
             // command tries to use them.
             let _ = db::init_db(app.handle());
+            // Start the background network-usage collector.
+            network::start_network_usage_collector(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -31,6 +33,9 @@ pub fn run() {
             network::add_dns_block_entry,
             network::remove_dns_block_entry,
             network::get_network_info,
+            network::get_network_usage,
+            network::get_live_network_usage,
+            network::reset_network_usage,
             // File security
             file_security::start_file_scan,
             file_security::get_quarantine_list,

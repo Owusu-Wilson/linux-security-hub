@@ -7,6 +7,8 @@ import type {
   OpenPort,
   FirewallStatus,
   DnsBlockEntry,
+  NetworkUsageStats,
+  NetworkInterfaceStats,
   ScanResult,
   QuarantineEntry,
   IntegrityCheckResult,
@@ -48,6 +50,16 @@ export const addDnsBlockEntry = (domain: string) =>
 
 export const removeDnsBlockEntry = (domain: string) =>
   invoke<DnsBlockEntry[]>('remove_dns_block_entry', { domain });
+
+// Network Usage
+export const getNetworkUsage = () =>
+  invoke<NetworkUsageStats>('get_network_usage');
+
+export const getLiveNetworkUsage = () =>
+  invoke<NetworkInterfaceStats[]>('get_live_network_usage');
+
+export const resetNetworkUsage = () =>
+  invoke<void>('reset_network_usage');
 
 // File Security
 export const startFileScan = (path: string) =>

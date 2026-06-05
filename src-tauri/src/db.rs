@@ -19,6 +19,8 @@ pub fn init_db(app_handle: &AppHandle) -> SqlResult<Connection> {
     let db_path = data_dir.join("lsc.db");
     let conn = Connection::open(&db_path)?;
 
+    let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS alerts (
             id           TEXT PRIMARY KEY,
@@ -35,8 +37,37 @@ pub fn init_db(app_handle: &AppHandle) -> SqlResult<Connection> {
             source      TEXT NOT NULL,
             description TEXT NOT NULL,
             timestamp   TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS network_usage (
+            id              TEXT PRIMARY KEY,
+            timestamp       TEXT NOT NULL,
+            interface_name  TEXT NOT NULL DEFAULT 'unknown',
+            connection_type TEXT NOT NULL DEFAULT 'unknown',
+            ssid            TEXT,
+            bytes_sent      INTEGER NOT NULL DEFAULT 0,
+            bytes_received  INTEGER NOT NULL DEFAULT 0
         );",
     )?;
+
+    if version < 1 {
+        // Migrate old schema: add per-interface columns (ignore error if they already exist)
+        let _ = conn.execute(
+            "ALTER TABLE network_usage ADD COLUMN interface_name TEXT NOT NULL DEFAULT 'unknown'",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE network_usage ADD COLUMN connection_type TEXT NOT NULL DEFAULT 'unknown'",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE network_usage ADD COLUMN ssid TEXT",
+            [],
+        );
+        // Remove old seeded fake data — real data was never collected in the old schema.
+        let _ = conn.execute("DELETE FROM network_usage WHERE interface_name = 'unknown'", []);
+        conn.execute("PRAGMA user_version = 1", [])?;
+    }
 
     Ok(conn)
 }
@@ -200,6 +231,151 @@ pub fn get_log_events_filtered(
     })?;
 
     rows.collect()
+}
+
+// ---------------------------------------------------------------------------
+// Network Usage CRUD
+// ---------------------------------------------------------------------------
+
+use crate::types::NetworkUsageAggregated;
+
+pub fn insert_usage_record(conn: &Connection, record: &crate::types::NetworkUsageRecord) -> SqlResult<()> {
+    conn.execute(
+        "INSERT INTO network_usage (id, timestamp, interface_name, connection_type, ssid, bytes_sent, bytes_received)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            record.id,
+            record.timestamp,
+            record.interface_name,
+            record.connection_type,
+            record.ssid,
+            record.bytes_sent,
+            record.bytes_received,
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn get_all_usage_records(conn: &Connection) -> SqlResult<Vec<crate::types::NetworkUsageRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, timestamp, interface_name, connection_type, ssid, bytes_sent, bytes_received
+         FROM network_usage ORDER BY timestamp ASC"
+    )?;
+    let records = stmt.query_map([], |row| {
+        Ok(crate::types::NetworkUsageRecord {
+            id: row.get(0)?,
+            timestamp: row.get(1)?,
+            interface_name: row.get(2)?,
+            connection_type: row.get(3)?,
+            ssid: row.get(4)?,
+            bytes_sent: row.get(5)?,
+            bytes_received: row.get(6)?,
+        })
+    })?.collect::<SqlResult<Vec<_>>>()?;
+    Ok(records)
+}
+
+/// Filter records within the last N hours, then aggregate by hour label.
+pub fn aggregate_by_hour(records: &[crate::types::NetworkUsageRecord]) -> (Vec<NetworkUsageAggregated>, u64, u64) {
+    use chrono::{DateTime, Utc};
+    use std::collections::BTreeMap;
+
+    let now = Utc::now();
+    let mut map: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+
+    for r in records {
+        if let Ok(dt) = DateTime::parse_from_rfc3339(&r.timestamp) {
+            let dt_utc = dt.with_timezone(&Utc);
+            let age = now.signed_duration_since(dt_utc);
+            if age.num_hours() >= 24 { continue; }
+            let key = dt_utc.format("%H:00").to_string();
+            let entry = map.entry(key).or_insert((0, 0));
+            entry.0 += r.bytes_sent;
+            entry.1 += r.bytes_received;
+        }
+    }
+
+    let total_sent: u64 = map.values().map(|(s, _)| s).sum();
+    let total_received: u64 = map.values().map(|(_, r)| r).sum();
+    let data = map.into_iter()
+        .map(|(label, (sent, recv))| NetworkUsageAggregated { label, bytes_sent: sent, bytes_received: recv })
+        .collect();
+    (data, total_sent, total_received)
+}
+
+/// Filter records within the last N days, then aggregate by day label.
+pub fn aggregate_by_day(records: &[crate::types::NetworkUsageRecord], days: i64) -> (Vec<NetworkUsageAggregated>, u64, u64) {
+    use chrono::{DateTime, Utc};
+    use std::collections::BTreeMap;
+
+    let now = Utc::now();
+    let mut map: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+
+    for r in records {
+        if let Ok(dt) = DateTime::parse_from_rfc3339(&r.timestamp) {
+            let dt_utc = dt.with_timezone(&Utc);
+            let age = now.signed_duration_since(dt_utc);
+            if age.num_days() >= days { continue; }
+            let key = dt_utc.format("%a %m/%d").to_string();
+            let entry = map.entry(key).or_insert((0, 0));
+            entry.0 += r.bytes_sent;
+            entry.1 += r.bytes_received;
+        }
+    }
+
+    let total_sent: u64 = map.values().map(|(s, _)| s).sum();
+    let total_received: u64 = map.values().map(|(_, r)| r).sum();
+    let data = map.into_iter()
+        .map(|(label, (sent, recv))| NetworkUsageAggregated { label, bytes_sent: sent, bytes_received: recv })
+        .collect();
+    (data, total_sent, total_received)
+}
+
+/// Aggregate usage by connection type (and SSID for Wi-Fi) over the last N days.
+pub fn aggregate_by_connection(
+    records: &[crate::types::NetworkUsageRecord],
+    days: i64,
+) -> Vec<crate::types::ConnectionUsageSummary> {
+    use chrono::{DateTime, Utc};
+    use std::collections::HashMap;
+
+    let now = Utc::now();
+    let mut map: HashMap<(String, Option<String>), (u64, u64)> = HashMap::new();
+
+    for r in records {
+        if let Ok(dt) = DateTime::parse_from_rfc3339(&r.timestamp) {
+            let dt_utc = dt.with_timezone(&Utc);
+            let age = now.signed_duration_since(dt_utc);
+            if age.num_days() >= days { continue; }
+            let key = (r.connection_type.clone(), r.ssid.clone());
+            let entry = map.entry(key).or_insert((0, 0));
+            entry.0 += r.bytes_sent;
+            entry.1 += r.bytes_received;
+        }
+    }
+
+    let mut results: Vec<crate::types::ConnectionUsageSummary> = map
+        .into_iter()
+        .map(|((connection_type, ssid), (sent, recv))| crate::types::ConnectionUsageSummary {
+            connection_type,
+            ssid,
+            total_sent: sent,
+            total_received: recv,
+        })
+        .collect();
+
+    // Sort by connection type, then by SSID
+    results.sort_by(|a, b| {
+        a.connection_type
+            .cmp(&b.connection_type)
+            .then_with(|| a.ssid.cmp(&b.ssid))
+    });
+    results
+}
+
+pub fn delete_network_usage(conn: &Connection) -> SqlResult<()> {
+    conn.execute("DELETE FROM network_usage", [])?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

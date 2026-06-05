@@ -1,21 +1,22 @@
 import { useEffect } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
-import StatusBar from './StatusBar';
+import { Bell, Menu, Minus, X, Shield } from 'lucide-react';
 import { useSecurityStore } from '../store/useSecurityStore';
 import { getDashboardStatus } from '../hooks/useBackend';
+import StatusBar from './StatusBar';
 
 const Shell = () => {
   const store = useSecurityStore();
-
-  // Init event listeners once on mount
+  const location = useLocation();
+  const isDashboard = location.pathname === '/';
+  
   useEffect(() => {
     let cleanup: (() => void) | undefined;
     store.initEventListeners().then((fn) => { cleanup = fn; });
     return () => { cleanup?.(); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
-  // Poll dashboard status every 30s to keep StatusBar in sync
   useEffect(() => {
     const fetch = () =>
       getDashboardStatus()
@@ -24,21 +25,54 @@ const Shell = () => {
     fetch();
     const id = setInterval(fetch, 30_000);
     return () => clearInterval(id);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
-    <div className="shell">
-      <Sidebar />
-      <div className="shell-main">
-        <div className="shell-content">
-          <Outlet />
+    <div className="flex h-screen w-full bg-[#181d28] text-white font-sans flex-col overflow-hidden">
+      {/* Top Bar */}
+      <div className="h-14 flex items-center justify-between px-5 shrink-0 z-20" style={{marginLeft:10, marginRight:10}}>
+        <div className="flex items-center gap-3 " >
+          <div className="w-[30px] h-[30px] rounded-full bg-[#ff7a00] flex items-center justify-center shadow-lg">
+            <Shield size={16} fill="white" className="text-white" />
+          </div>
+          <span className="font-semibold tracking-[0.02em] text-[15px] pt-[2px]">Linux Security Hub</span>
         </div>
-        <StatusBar
-          firewallEnabled={store.firewallEnabled}
-          vpnConnected={store.vpnConnected}
-          deviceCount={store.dashboardStatus?.activeDeviceCount ?? 0}
-          threatCount={store.dashboardStatus?.highAlertCount ?? 0}
-        />
+        <div className="flex items-center gap-6 text-[#8a95a5]">
+          <button className="flex items-center gap-2 hover:text-white transition-colors relative">
+            <Bell size={18} strokeWidth={2} />
+            <span className="text-[13px] font-medium tracking-wide">Notifications</span>
+            {store.highAlertCount > 0 && (
+              <span className="absolute -top-1 -left-2 w-[18px] h-[18px] bg-[#e3243b] rounded-full text-[10px] text-white flex items-center justify-center font-bold">
+                {store.highAlertCount}
+              </span>
+            )}
+          </button>
+          <button className="flex items-center gap-2 hover:text-white transition-colors">
+            <Menu size={18} strokeWidth={2} />
+            <span className="text-[13px] font-medium tracking-wide">Menu</span>
+          </button>
+          {/* Window Controls Mock */}
+          <div className="flex items-center gap-4 ml-6 pl-6 border-l border-[#2e3748]">
+            <Minus size={18} className="cursor-pointer hover:text-white" />
+            <span className="w-3 h-3 border border-current rounded-sm cursor-pointer hover:text-white"></span>
+            <X size={18} className="cursor-pointer hover:text-white" />
+          </div>
+        </div>
+      </div >
+
+      <div className="flex flex-1 overflow-hidden">
+        <Sidebar />
+        <div className="flex-1 flex flex-col overflow-hidden relative bg-[#181d28]">
+          <div className={`flex-1 overflow-auto relative ${isDashboard ? '' : 'p-6'}`}>
+            <Outlet />
+          </div>
+          <StatusBar
+            firewallEnabled={store.firewallEnabled}
+            vpnConnected={store.vpnConnected}
+            deviceCount={store.dashboardStatus?.activeDeviceCount ?? 0}
+            threatCount={store.dashboardStatus?.highAlertCount ?? 0}
+          />
+        </div>
       </div>
     </div>
   );

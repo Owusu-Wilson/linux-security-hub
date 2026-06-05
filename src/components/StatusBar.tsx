@@ -14,38 +14,31 @@ const StatusBar = ({
   threatCount = 0,
 }: StatusBarProps) => {
   return (
-    <div className="status-bar">
-      <div className="status-item">
-        <Shield size={14} />
-        <span
-          className="status-label"
-          style={{ color: firewallEnabled ? 'var(--color-safe)' : 'var(--color-danger)' }}
-        >
-          Firewall: {firewallEnabled ? 'On' : 'Off'}
+    <div className="h-8 bg-[#1c2230] border-t border-[#2a3344] flex items-center gap-6 px-4 shrink-0 shadow-sm z-20 overflow-hidden text-[#8a95a5]">
+      <div className="flex items-center gap-2">
+        <Shield size={13} className={firewallEnabled ? 'text-[#00a355]' : 'text-red-500'} />
+        <span className={`text-[11px] font-medium tracking-wide ${firewallEnabled ? 'text-[#00a355]' : 'text-red-500'}`}>
+          Firewall: {firewallEnabled ? 'ON' : 'OFF'}
         </span>
       </div>
 
-      <div className="status-item">
-        <Wifi size={14} />
-        <span
-          className="status-label"
-          style={{ color: vpnConnected ? 'var(--color-safe)' : 'var(--color-warning)' }}
-        >
+      <div className="flex items-center gap-2">
+        <Wifi size={13} className={vpnConnected ? 'text-[#00a355]' : 'text-[#8a95a5]'} />
+        <span className={`text-[11px] font-medium tracking-wide ${vpnConnected ? 'text-[#00a355]' : 'text-[#8a95a5]'}`}>
           VPN: {vpnConnected ? 'Connected' : 'Disconnected'}
         </span>
       </div>
 
-      <div className="status-item">
-        <Monitor size={14} />
-        <span className="status-label">{deviceCount} Devices</span>
+      <div className="flex items-center gap-2">
+        <Monitor size={13} />
+        <span className="text-[11px] font-medium tracking-wide">
+          {deviceCount} Devices
+        </span>
       </div>
 
-      <div className="status-item">
-        <AlertTriangle size={14} />
-        <span
-          className="status-label"
-          style={{ color: threatCount > 0 ? 'var(--color-danger)' : 'var(--color-safe)' }}
-        >
+      <div className="flex items-center gap-2 ml-auto">
+        <AlertTriangle size={13} className={threatCount > 0 ? 'text-red-500' : 'text-[#00a355]'} />
+        <span className={`text-[11px] font-medium tracking-wide ${threatCount > 0 ? 'text-red-500' : 'text-[#00a355]'}`}>
           {threatCount} Threats
         </span>
       </div>

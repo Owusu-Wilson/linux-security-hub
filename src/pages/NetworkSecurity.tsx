@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import {
-  Shield, ShieldOff, Plus, Trash2, RefreshCw,
-  Wifi, Network, Globe, Server,
+  Shield, ShieldOff, Plus, Trash2, RefreshCw, AlertTriangle,
+  Wifi, Network, Globe, Server, Activity, ArrowDown, ArrowUp,
 } from 'lucide-react';
 import {
   getNetworkDevices,
@@ -12,11 +12,14 @@ import {
   getDnsBlockList,
   addDnsBlockEntry,
   removeDnsBlockEntry,
+  getNetworkUsage,
+  getLiveNetworkUsage,
+  resetNetworkUsage,
 } from '../hooks/useBackend';
 import { useSecurityStore } from '../store/useSecurityStore';
-import type { NetworkDevice, NetworkInfo, ActiveConnection, OpenPort, DnsBlockEntry } from '../types';
+import type { NetworkDevice, NetworkInfo, ActiveConnection, OpenPort, DnsBlockEntry, NetworkUsageStats, NetworkInterfaceStats } from '../types';
 
-type Tab = 'devices' | 'connections' | 'ports' | 'firewall' | 'dns';
+type Tab = 'devices' | 'connections' | 'ports' | 'firewall' | 'dns' | 'usage';
 
 const TABS: { id: Tab; label: string; icon: React.ReactNode }[] = [
   { id: 'devices',     label: 'Devices',      icon: <Network size={14} /> },
@@ -24,7 +27,22 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode }[] = [
   { id: 'ports',       label: 'Open Ports',    icon: <Server size={14} /> },
   { id: 'firewall',    label: 'Firewall',      icon: <Shield size={14} /> },
   { id: 'dns',         label: 'DNS Block',     icon: <ShieldOff size={14} /> },
+  { id: 'usage',       label: 'Usage',         icon: <Activity size={14} /> },
 ];
+
+type UsagePeriod = 'day' | 'week' | 'month';
+
+function formatBytes(bytes: number): string {
+  if (bytes === 0) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+}
+
+function maxBytes(items: { bytesSent: number; bytesReceived: number }[]): number {
+  return Math.max(...items.flatMap(i => [i.bytesSent, i.bytesReceived]), 1);
+}
 
 const NetworkSecurity = () => {
   const { firewallEnabled, setFirewallEnabled, setError, clearError } = useSecurityStore();
@@ -40,21 +58,27 @@ const NetworkSecurity = () => {
   const [firewallToggling, setFirewallToggling] = useState(false);
   const [dnsAdding, setDnsAdding] = useState(false);
 
+  const [usageStats, setUsageStats] = useState<NetworkUsageStats | null>(null);
+  const [usagePeriod, setUsagePeriod] = useState<UsagePeriod>('day');
+  const [liveUsage, setLiveUsage] = useState<NetworkInterfaceStats[]>([]);
+
   const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [info, devs, conns, openPorts, dnsList] = await Promise.all([
+      const [info, devs, conns, openPorts, dnsList, usage] = await Promise.all([
         getNetworkInfo().catch(() => null),
         getNetworkDevices(),
         getActiveConnections(),
         getOpenPorts(),
         getDnsBlockList(),
+        getNetworkUsage().catch(() => null),
       ]);
       setNetworkInfo(info);
       setDevices(devs);
       setConnections(conns);
       setPorts(openPorts);
       setDnsBlockList(dnsList);
+      setUsageStats(usage);
       clearError('network');
     } catch (err) {
       setError('network', String(err));
@@ -64,6 +88,23 @@ const NetworkSecurity = () => {
   }, [clearError, setError]);
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
+
+  // Poll live network usage every 2 seconds when on the usage tab
+  useEffect(() => {
+    if (activeTab !== 'usage') return;
+    let mounted = true;
+    const poll = async () => {
+      try {
+        const stats = await getLiveNetworkUsage();
+        if (mounted) setLiveUsage(stats);
+      } catch {
+        /* ignore live-poll errors */
+      }
+    };
+    poll();
+    const id = setInterval(poll, 2000);
+    return () => { mounted = false; clearInterval(id); };
+  }, [activeTab]);
 
   const handleFirewallToggle = async () => {
     setFirewallToggling(true);
@@ -101,6 +142,23 @@ const NetworkSecurity = () => {
     }
   };
 
+  const handleResetUsage = async () => {
+    try {
+      await resetNetworkUsage();
+      const usage = await getNetworkUsage();
+      setUsageStats(usage);
+    } catch (err) {
+      setError('network-usage', String(err));
+    }
+  };
+
+  const usageData = usageStats
+    ? (usagePeriod === 'day' ? usageStats.daily
+      : usagePeriod === 'week' ? usageStats.weekly
+      : usageStats.monthly)
+    : [];
+  const maxVal = maxBytes(usageData);
+
   return (
     <div className="net-page">
       {/* Page header */}
@@ -134,7 +192,6 @@ const NetworkSecurity = () => {
         {/* ── Devices ── */}
         {activeTab === 'devices' && (
           <div className="net-tab-content">
-            {/* Current connection info card */}
             {networkInfo && (
               <div className="net-conn-card">
                 <span className="net-conn-icon">
@@ -164,31 +221,31 @@ const NetworkSecurity = () => {
               <div className="net-table-wrap">
                 <table className="net-table">
                   <thead>
-  <tr>
-    <th>IP Address</th>
-    <th>Hostname</th>
-    <th>MAC Address</th>
-    <th>Vendor</th>      {/* 👈 new */}
-    <th>Device Type</th> {/* 👈 new */}
-  </tr>
-</thead>
-<tbody>
-  {devices.length === 0 ? (
-    <tr><td colSpan={5} className="net-empty">No devices found</td></tr>
-  ) : devices.map((d) => (
-    <tr key={d.ip}>
-      <td className="net-mono">{d.ip}</td>
-      <td>{d.hostname || '—'}</td>
-      <td className="net-mono net-muted">{d.macAddress || '—'}</td>
-      <td className="net-muted">{d.vendor || '—'}</td>               {/* 👈 new */}
-      <td>
-        {d.deviceType
-          ? <span className="net-proto-badge">{d.deviceType}</span>
-          : '—'}
-      </td>                                                            {/* 👈 new */}
-    </tr>
-  ))}
-</tbody>
+                    <tr>
+                      <th>IP Address</th>
+                      <th>Hostname</th>
+                      <th>MAC Address</th>
+                      <th>Vendor</th>
+                      <th>Device Type</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {devices.length === 0 ? (
+                      <tr><td colSpan={5} className="net-empty">No devices found</td></tr>
+                    ) : devices.map((d) => (
+                      <tr key={d.ip}>
+                        <td className="net-mono">{d.ip}</td>
+                        <td>{d.hostname || '—'}</td>
+                        <td className="net-mono net-muted">{d.macAddress || '—'}</td>
+                        <td className="net-muted">{d.vendor || '—'}</td>
+                        <td>
+                          {d.deviceType
+                            ? <span className="net-proto-badge">{d.deviceType}</span>
+                            : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
                 </table>
               </div>
             </section>
@@ -355,6 +412,196 @@ const NetworkSecurity = () => {
                   ))}
                 </tbody>
               </table>
+            </div>
+          </section>
+        )}
+
+        {/* ── Usage ── */}
+        {activeTab === 'usage' && (
+          <section className="net-section">
+            <div className="net-usage-header">
+              <h2 className="net-section-title">Data Usage</h2>
+              <div className="net-usage-totals">
+                {(() => {
+                  const stats = usageStats;
+                  if (!stats) return null;
+                  const received = usagePeriod === 'day' ? stats.dailyTotalReceived
+                    : usagePeriod === 'week' ? stats.weeklyTotalReceived
+                    : stats.monthlyTotalReceived;
+                  const sent = usagePeriod === 'day' ? stats.dailyTotalSent
+                    : usagePeriod === 'week' ? stats.weeklyTotalSent
+                    : stats.monthlyTotalSent;
+                  return (<>
+                    <div className="net-usage-total-item">
+                      <span className="net-usage-total-label">Downloaded</span>
+                      <span className="net-usage-total-value" style={{ color: 'var(--color-safe)' }}>
+                        {formatBytes(received)}
+                      </span>
+                    </div>
+                    <div className="net-usage-total-item">
+                      <span className="net-usage-total-label">Uploaded</span>
+                      <span className="net-usage-total-value" style={{ color: '#818cf8' }}>
+                        {formatBytes(sent)}
+                      </span>
+                    </div>
+                    <div className="net-usage-total-item">
+                      <span className="net-usage-total-label">Total</span>
+                      <span className="net-usage-total-value">
+                        {formatBytes(sent + received)}
+                      </span>
+                    </div>
+                  </>);
+                })()}
+              </div>
+            </div>
+
+            {/* Live Usage */}
+            <div className="net-section-header" style={{ marginTop: 16 }}>
+              <h2 className="net-section-title">Live Usage</h2>
+            </div>
+            {liveUsage.length === 0 ? (
+              <div className="net-usage-empty">
+                <Activity size={20} className="net-usage-empty-icon" />
+                <span className="net-muted">No interfaces detected</span>
+              </div>
+            ) : (
+              <div className="net-table-wrap">
+                <table className="net-table">
+                  <thead>
+                    <tr>
+                      <th>Interface</th>
+                      <th>Type</th>
+                      <th>Network</th>
+                      <th>Download / s</th>
+                      <th>Upload / s</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {liveUsage.map((iface) => (
+                      <tr key={iface.interfaceName}>
+                        <td className="net-mono">{iface.interfaceName}</td>
+                        <td>
+                          <span className={`net-proto-badge net-proto-badge--${iface.connectionType}`}>
+                            {iface.connectionType === 'wifi' ? 'Wi-Fi'
+                              : iface.connectionType === 'ethernet' ? 'Ethernet'
+                              : iface.connectionType}
+                          </span>
+                        </td>
+                        <td className="net-muted">{iface.ssid || '—'}</td>
+                        <td style={{ color: 'var(--color-safe)' }}>
+                          <ArrowDown size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                          {formatBytes(iface.bytesReceivedPerSec)}/s
+                        </td>
+                        <td style={{ color: '#818cf8' }}>
+                          <ArrowUp size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                          {formatBytes(iface.bytesSentPerSec)}/s
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* By Connection */}
+            {usageStats && usageStats.byConnection.length > 0 && (
+              <>
+                <div className="net-section-header" style={{ marginTop: 24 }}>
+                  <h2 className="net-section-title">By Connection (30 days)</h2>
+                </div>
+                <div className="net-table-wrap">
+                  <table className="net-table">
+                    <thead>
+                      <tr>
+                        <th>Type</th>
+                        <th>Network</th>
+                        <th>Downloaded</th>
+                        <th>Uploaded</th>
+                        <th>Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {usageStats.byConnection.map((conn, i) => (
+                        <tr key={i}>
+                          <td>
+                            <span className={`net-proto-badge net-proto-badge--${conn.connectionType}`}>
+                              {conn.connectionType === 'wifi' ? 'Wi-Fi'
+                                : conn.connectionType === 'ethernet' ? 'Ethernet'
+                                : conn.connectionType}
+                            </span>
+                          </td>
+                          <td className="net-muted">{conn.ssid || '—'}</td>
+                          <td style={{ color: 'var(--color-safe)' }}>{formatBytes(conn.totalReceived)}</td>
+                          <td style={{ color: '#818cf8' }}>{formatBytes(conn.totalSent)}</td>
+                          <td>{formatBytes(conn.totalSent + conn.totalReceived)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            <div className="net-usage-periods" style={{ marginTop: 24 }}>
+              {(['day', 'week', 'month'] as UsagePeriod[]).map(p => (
+                <button
+                  key={p}
+                  className={`net-usage-period-btn${usagePeriod === p ? ' net-usage-period-btn--active' : ''}`}
+                  onClick={() => setUsagePeriod(p)}
+                >
+                  {p === 'day' ? 'Today' : p === 'week' ? 'This Week' : 'This Month'}
+                </button>
+              ))}
+            </div>
+
+            <div className="net-usage-legend">
+              <div className="net-usage-legend-item">
+                <div className="net-usage-legend-dot" style={{ background: '#22c55e' }} />
+                Downloaded
+              </div>
+              <div className="net-usage-legend-item">
+                <div className="net-usage-legend-dot" style={{ background: '#6366f1' }} />
+                Uploaded
+              </div>
+            </div>
+
+            {usageData.length === 0 ? (
+              <div className="net-usage-empty">
+                <Activity size={32} className="net-usage-empty-icon" />
+                <span>No usage data available yet</span>
+                <span className="net-muted" style={{ fontSize: 12 }}>Data is collected over time as your network is used</span>
+              </div>
+            ) : (
+              <div className="net-usage-chart">
+                <div className="net-usage-bar-wrap">
+                  {usageData.map((item, i) => {
+                    const sentHeight = (item.bytesSent / maxVal) * 100;
+                    const recvHeight = (item.bytesReceived / maxVal) * 100;
+                    return (
+                      <div key={i} className="net-usage-bar-group" title={`${item.label}\n↓ ${formatBytes(item.bytesReceived)}\n↑ ${formatBytes(item.bytesSent)}`}>
+                        <div className="net-usage-stacked-bar">
+                          <div
+                            className="net-usage-bar net-usage-bar--recv"
+                            style={{ height: `${Math.max(recvHeight, 2)}%` }}
+                          />
+                          <div
+                            className="net-usage-bar net-usage-bar--sent"
+                            style={{ height: `${Math.max(sentHeight, 2)}%` }}
+                          />
+                        </div>
+                        <span className="net-usage-bar-label">{item.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="net-usage-reset-area">
+              <button className="net-usage-reset-btn" onClick={handleResetUsage}>
+                <AlertTriangle size={14} />
+                Reset Usage Data
+              </button>
             </div>
           </section>
         )}

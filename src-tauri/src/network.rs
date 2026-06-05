@@ -1,8 +1,11 @@
-use crate::types::{ActiveConnection, DnsBlockEntry, FirewallStatus, NetworkDevice, NetworkInfo, OpenPort};
+use crate::db::{aggregate_by_day, aggregate_by_hour, aggregate_by_connection, delete_network_usage, get_all_usage_records, init_db, insert_usage_record};
+use crate::types::{ActiveConnection, DnsBlockEntry, FirewallStatus, NetworkDevice, NetworkInfo, NetworkInterfaceStats, NetworkUsageStats, OpenPort};
 use chrono::Utc;
 use oui_data::lookup;
+use std::collections::HashMap;
 use std::fs;
 use std::process::Command;
+use tauri::AppHandle;
 
 const LSC_MARKER: &str = "# lsc-managed";
 const HOSTS_PATH: &str = "/etc/hosts";
@@ -453,4 +456,198 @@ pub fn remove_dns_block_entry(domain: String) -> Result<Vec<DnsBlockEntry>, Stri
     write_hosts(&new_content)?;
     let updated = read_hosts()?;
     Ok(parse_dns_block_entries(&updated))
+}
+
+// ── Network Usage ────────────────────────────────────────────────────────────
+
+/// Read /proc/net/dev and return a map of interface -> (bytes_sent, bytes_received, connection_type, ssid)
+fn read_network_stats() -> HashMap<String, (u64, u64, String, Option<String>)> {
+    let mut result = HashMap::new();
+    let content = match fs::read_to_string("/proc/net/dev") {
+        Ok(c) => c,
+        Err(_) => return result,
+    };
+
+    for (i, line) in content.lines().enumerate() {
+        if i < 2 {
+            continue;
+        } // skip header lines
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+
+        let Some((iface_part, rest)) = line.split_once(':') else { continue; };
+        let iface = iface_part.trim();
+        if iface == "lo" {
+            continue;
+        } // skip loopback
+
+        let nums: Vec<u64> = rest
+            .split_whitespace()
+            .filter_map(|s| s.parse::<u64>().ok())
+            .collect();
+        if nums.len() < 9 {
+            continue;
+        }
+
+        let bytes_received = nums[0];
+        let bytes_sent = nums[8];
+        let conn_type = classify_interface(iface).to_string();
+        let ssid = if conn_type == "wifi" {
+            get_wifi_ssid(iface)
+        } else {
+            None
+        };
+
+        result.insert(iface.to_string(), (bytes_sent, bytes_received, conn_type, ssid));
+    }
+
+    result
+}
+
+/// Try to determine the Wi-Fi SSID for an interface using iw, iwconfig, or nmcli.
+fn get_wifi_ssid(iface: &str) -> Option<String> {
+    // Try `iw dev <iface> link`
+    if let Ok(out) = Command::new("iw").args(["dev", iface, "link"]).output() {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for line in stdout.lines() {
+            let line = line.trim();
+            if let Some(ssid) = line.strip_prefix("SSID ") {
+                let ssid = ssid.trim();
+                if !ssid.is_empty() {
+                    return Some(ssid.to_string());
+                }
+            }
+        }
+    }
+
+    // Try `iwconfig <iface>`
+    if let Ok(out) = Command::new("iwconfig").arg(iface).output() {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if let Some(start) = stdout.find("ESSID:\"") {
+            let rest = &stdout[start + 7..];
+            if let Some(end) = rest.find('"') {
+                let ssid = &rest[..end];
+                if !ssid.is_empty() && ssid != "off/any" {
+                    return Some(ssid.to_string());
+                }
+            }
+        }
+    }
+
+    // Try `nmcli -t -f GENERAL.CONNECTION device show <iface>`
+    if let Ok(out) = Command::new("nmcli")
+        .args(["-t", "-f", "GENERAL.CONNECTION", "device", "show", iface])
+        .output()
+    {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for line in stdout.lines() {
+            if let Some(val) = line.strip_prefix("GENERAL.CONNECTION:") {
+                let val = val.trim();
+                if !val.is_empty() && val != "--" {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+
+    None
+}
+
+/// Spawn a background thread that reads /proc/net/dev every 30 seconds and
+/// writes interface deltas into the database.
+pub fn start_network_usage_collector(app_handle: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last_readings: HashMap<String, (u64, u64)> = HashMap::new();
+
+        // Establish baseline without writing to DB.
+        let initial = read_network_stats();
+        for (iface, (sent, recv, _, _)) in &initial {
+            last_readings.insert(iface.clone(), (*sent, *recv));
+        }
+
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            let current = read_network_stats();
+            for (iface, (sent, recv, conn_type, ssid)) in current {
+                if let Some((last_sent, last_recv)) = last_readings.get(&iface) {
+                    let delta_sent = sent.saturating_sub(*last_sent);
+                    let delta_recv = recv.saturating_sub(*last_recv);
+                    if delta_sent > 0 || delta_recv > 0 {
+                        let record = crate::types::NetworkUsageRecord {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            timestamp: chrono::Utc::now().to_rfc3339(),
+                            interface_name: iface.clone(),
+                            connection_type: conn_type,
+                            ssid: ssid.clone(),
+                            bytes_sent: delta_sent,
+                            bytes_received: delta_recv,
+                        };
+                        if let Ok(db_conn) = init_db(&app_handle) {
+                            let _ = insert_usage_record(&db_conn, &record);
+                        }
+                    }
+                }
+                last_readings.insert(iface, (sent, recv));
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub fn get_network_usage(app: AppHandle) -> Result<NetworkUsageStats, String> {
+    let conn = init_db(&app).map_err(|e| format!("db_error:{e}"))?;
+    let records = get_all_usage_records(&conn).map_err(|e| format!("db_error:{e}"))?;
+
+    let (daily, daily_total_sent, daily_total_received) = aggregate_by_hour(&records);
+    let (weekly, weekly_total_sent, weekly_total_received) = aggregate_by_day(&records, 7);
+    let (monthly, monthly_total_sent, monthly_total_received) = aggregate_by_day(&records, 30);
+    let by_connection = aggregate_by_connection(&records, 30);
+
+    Ok(NetworkUsageStats {
+        daily,
+        weekly,
+        monthly,
+        daily_total_sent,
+        daily_total_received,
+        weekly_total_sent,
+        weekly_total_received,
+        monthly_total_sent,
+        monthly_total_received,
+        by_connection,
+    })
+}
+
+#[tauri::command]
+pub fn reset_network_usage(app: AppHandle) -> Result<(), String> {
+    let conn = init_db(&app).map_err(|e| format!("db_error:{e}"))?;
+    delete_network_usage(&conn).map_err(|e| format!("db_error:{e}"))
+}
+
+/// Return live per-interface stats by sampling /proc/net/dev twice (1 s apart).
+#[tauri::command]
+pub fn get_live_network_usage() -> Result<Vec<NetworkInterfaceStats>, String> {
+    let first = read_network_stats();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let second = read_network_stats();
+
+    let mut results = Vec::new();
+    for (iface, (sent2, recv2, conn_type, ssid)) in second {
+        if let Some((sent1, recv1, _, _)) = first.get(&iface) {
+            let ds = sent2.saturating_sub(*sent1);
+            let dr = recv2.saturating_sub(*recv1);
+            results.push(NetworkInterfaceStats {
+                interface_name: iface,
+                connection_type: conn_type,
+                ssid,
+                bytes_sent: sent2,
+                bytes_received: recv2,
+                bytes_sent_per_sec: ds,
+                bytes_received_per_sec: dr,
+            });
+        }
+    }
+
+    Ok(results)
 }
