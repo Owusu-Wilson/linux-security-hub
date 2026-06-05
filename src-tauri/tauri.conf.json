@@ -12,11 +12,27 @@
   "app": {
     "windows": [
       {
+        "label": "splash",
+        "title": "Linux Security Center",
+        "url": "splash.html",
+        "width": 500,
+        "height": 340,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "center": true,
+        "visible": true,
+        "alwaysOnTop": true
+      },
+      {
+        "label": "main",
         "title": "Linux Security Center",
         "width": 1280,
         "height": 800,
         "minWidth": 1280,
-        "minHeight": 800
+        "minHeight": 800,
+        "visible": false
       }
     ],
     "security": {

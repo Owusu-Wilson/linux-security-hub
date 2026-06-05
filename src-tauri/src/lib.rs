@@ -23,6 +23,21 @@ pub fn run() {
             app.manage(db::DbState(std::sync::Mutex::new(conn)));
             // Start the background network-usage collector.
             network::start_network_usage_collector(app.handle().clone());
+
+            // Transition splash → main after a brief delay so the splash is visible.
+            let splash = app.get_webview_window("splash").clone();
+            let main = app.get_webview_window("main").clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1800));
+                if let Some(s) = splash {
+                    let _ = s.close();
+                }
+                if let Some(m) = main {
+                    let _ = m.show();
+                    let _ = m.set_focus();
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
