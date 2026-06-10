@@ -3,6 +3,7 @@ import { getSystemUsers, runPermissionAudit } from '../hooks/useBackend';
 import type { SystemUser, PermissionRisk } from '../types';
 
 type Tab = 'users' | 'permissions';
+type StatusFilter = 'all' | 'active' | 'inactive';
 
 const UsersPermissions = () => {
   const [activeTab, setActiveTab] = useState<Tab>('users');
@@ -11,6 +12,11 @@ const UsersPermissions = () => {
   const [users, setUsers] = useState<SystemUser[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersError, setUsersError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
+
+  const filteredUsers = users
+    .filter((u) => statusFilter === 'all' || (statusFilter === 'active') === !u.inactive)
+    .sort((a, b) => Number(a.inactive) - Number(b.inactive));
 
   // Permissions state
   const [risks, setRisks] = useState<PermissionRisk[]>([]);
@@ -88,18 +94,44 @@ const UsersPermissions = () => {
           {usersLoading && <div style={{ color: '#94a3b8', fontSize: '14px' }}>Loading users…</div>}
           {usersError && <ErrorBox msg={usersError} />}
           {!usersLoading && !usersError && (
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid #2d3748', color: '#94a3b8' }}>
-                  <th style={{ textAlign: 'left', padding: '8px 12px' }}>Username</th>
-                  <th style={{ textAlign: 'left', padding: '8px 12px' }}>UID</th>
-                  <th style={{ textAlign: 'left', padding: '8px 12px' }}>Shell</th>
-                  <th style={{ textAlign: 'left', padding: '8px 12px' }}>Status</th>
-                  <th style={{ textAlign: 'left', padding: '8px 12px' }}>Last Login</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
+            <div>
+              {/* Filter bar */}
+              <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+                {(['all', 'active', 'inactive'] as const).map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => setStatusFilter(f)}
+                    style={{
+                      padding: '6px 16px',
+                      background: statusFilter === f ? '#6366f1' : '#1e2535',
+                      border: statusFilter === f ? '1px solid #6366f1' : '1px solid #2d3748',
+                      borderRadius: '6px',
+                      color: statusFilter === f ? '#fff' : '#94a3b8',
+                      cursor: 'pointer',
+                      fontSize: '13px',
+                      fontWeight: statusFilter === f ? 600 : 400,
+                    }}
+                  >
+                    {f === 'all' ? 'All' : f === 'active' ? 'Active' : 'Inactive'}
+                  </button>
+                ))}
+                <div style={{ flex: 1 }} />
+                <span style={{ fontSize: '12px', color: '#6b7280', alignSelf: 'center' }}>
+                  {filteredUsers.length} / {users.length} users
+                </span>
+              </div>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid #2d3748', color: '#94a3b8' }}>
+                    <th style={{ textAlign: 'left', padding: '8px 12px' }}>Username</th>
+                    <th style={{ textAlign: 'left', padding: '8px 12px' }}>UID</th>
+                    <th style={{ textAlign: 'left', padding: '8px 12px' }}>Shell</th>
+                    <th style={{ textAlign: 'left', padding: '8px 12px' }}>Status</th>
+                    <th style={{ textAlign: 'left', padding: '8px 12px' }}>Last Login</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredUsers.map((u) => (
                   <tr key={u.username} style={{ borderBottom: '1px solid #1e2535' }}>
                     <td style={{ padding: '8px 12px', fontFamily: 'monospace' }}>
                       {u.username}
@@ -123,6 +155,7 @@ const UsersPermissions = () => {
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       )}
