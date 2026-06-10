@@ -1,4 +1,5 @@
 pub mod alerts;
+pub mod connection_monitor;
 pub mod dashboard;
 pub mod db;
 pub mod file_security;
@@ -15,28 +16,90 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
-            // Initialise the database on startup so tables exist before any
-            // command tries to use them.
-            let conn = db::init_db(app.handle())
-                .expect("failed to open database");
-            app.manage(db::DbState(std::sync::Mutex::new(conn)));
-            // Start the background network-usage collector.
-            network::start_network_usage_collector(app.handle().clone());
+            let handle = app.handle().clone();
 
-            // Transition splash → main after a brief delay so the splash is visible.
-            let splash = app.get_webview_window("splash").clone();
+            let conn = db::init_db(&handle)
+                .expect("failed to open database");
+            handle.manage(db::DbState(std::sync::Mutex::new(conn)));
+
+            network::start_network_usage_collector(handle.clone());
+            connection_monitor::start_connection_monitor(handle.clone());
+
+            let splash = app.get_webview_window("splash");
             let main = app.get_webview_window("main").clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(1800));
                 if let Some(s) = splash {
                     let _ = s.close();
                 }
-                if let Some(m) = main {
+                if let Some(m) = &main {
                     let _ = m.show();
                     let _ = m.set_focus();
                 }
             });
+
+            // System tray
+            use tauri::menu::{MenuBuilder, MenuItemBuilder};
+            use tauri::tray::TrayIconBuilder;
+
+            let show_item = MenuItemBuilder::with_id("show", "Show Window").build(app)?;
+            let hide_item = MenuItemBuilder::with_id("hide", "Hide Window").build(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+
+            let menu = MenuBuilder::new(app)
+                .item(&show_item)
+                .item(&hide_item)
+                .separator()
+                .item(&quit_item)
+                .build()?;
+
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().unwrap().clone())
+                .menu(&menu)
+                .tooltip("Linux Security Hub")
+                .on_menu_event(|app, event| {
+                    match event.id().as_ref() {
+                        "show" => {
+                            if let Some(window) = app.get_webview_window("main") {
+                                let _ = window.show();
+                                let _ = window.set_focus();
+                            }
+                        }
+                        "hide" => {
+                            if let Some(window) = app.get_webview_window("main") {
+                                let _ = window.hide();
+                            }
+                        }
+                        "quit" => app.exit(0),
+                        _ => {}
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let tauri::tray::TrayIconEvent::Click { .. } = event {
+                        if let Some(window) = tray.app_handle().get_webview_window("main") {
+                            if window.is_visible().unwrap_or(false) {
+                                let _ = window.hide();
+                            } else {
+                                let _ = window.show();
+                                let _ = window.set_focus();
+                            }
+                        }
+                    }
+                })
+                .build(app)?;
+
+            // Close to tray instead of quitting
+            if let Some(window) = app.get_webview_window("main") {
+                let w = window.clone();
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = w.hide();
+                    }
+                });
+            }
 
             Ok(())
         })

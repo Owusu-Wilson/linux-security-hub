@@ -5,16 +5,18 @@ import {
   Network,
   Users,
   Lock,
-  Check
+  Check,
+  Radio
 } from 'lucide-react';
 
 const NAV_ITEMS = [
-  { path: '/',         label: 'Status',      icon: ShieldCheck, hasCheck: true },
-  { path: '/network',  label: 'Network',     icon: Network, badge: 'NEW' },
-  { path: '/users',    label: 'Users',       icon: Users },
-  { path: '/services', label: 'Services',    icon: Activity },
-  { path: '/vpn',      label: 'VPN',         icon: Lock },
-  { path: '/alerts',   label: 'Alerts',      icon: Activity },
+  { path: '/',           label: 'Status',    icon: ShieldCheck, hasCheck: true },
+  { path: '/network',    label: 'Network',   icon: Network, badge: 'NEW' },
+  { path: '/users',      label: 'Users',     icon: Users },
+  { path: '/services',   label: 'Services',  icon: Activity },
+  { path: '/vpn',        label: 'VPN',       icon: Lock },
+  { path: '/alerts',     label: 'Alerts',    icon: Activity },
+  { path: '/connections', label: 'Monitors', icon: Radio },
 ];
 
 const Sidebar = () => {

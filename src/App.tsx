@@ -8,6 +8,7 @@ import ServicesMonitoring from './pages/ServicesMonitoring';
 import VpnManagement from './pages/VpnManagement';
 import AlertsPage from './pages/AlertsPage';
 import LogsPage from './pages/LogsPage';
+import ConnectionMonitor from './pages/ConnectionMonitor';
 import './App.css';
 
 function App() {
@@ -23,6 +24,7 @@ function App() {
           <Route path="/vpn" element={<VpnManagement />} />
           <Route path="/alerts" element={<AlertsPage />} />
           <Route path="/logs" element={<LogsPage />} />
+          <Route path="/connections" element={<ConnectionMonitor />} />
         </Route>
       </Routes>
     </BrowserRouter>
