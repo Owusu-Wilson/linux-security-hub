@@ -43,6 +43,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // Dashboard
             dashboard::get_dashboard_status,
+            dashboard::get_system_info,
             // Network
             network::get_network_devices,
             network::get_active_connections,

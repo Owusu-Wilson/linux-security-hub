@@ -229,6 +229,27 @@ pub struct LogFilters {
     pub keyword: Option<String>,
 }
 
+// ── System Info ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveInfo {
+    pub mount_point: String,
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub available_bytes: u64,
+    pub usage_percent: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemInfo {
+    pub hostname: String,
+    pub ram_total_bytes: u64,
+    pub ram_used_bytes: u64,
+    pub drives: Vec<DriveInfo>,
+}
+
 // ── Network Usage ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

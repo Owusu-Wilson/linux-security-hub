@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   DashboardStatus,
+  SystemInfo,
   NetworkDevice,
   NetworkInfo,
   ActiveConnection,
@@ -26,6 +27,10 @@ import type {
 // Dashboard
 export const getDashboardStatus = () =>
   invoke<DashboardStatus>('get_dashboard_status');
+
+// System Info
+export const getSystemInfo = () =>
+  invoke<SystemInfo>('get_system_info');
 
 // Network
 export const getNetworkDevices = () =>

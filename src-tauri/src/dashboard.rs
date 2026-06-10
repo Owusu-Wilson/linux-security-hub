@@ -167,6 +167,106 @@ pub async fn get_dashboard_status(app: AppHandle) -> Result<DashboardStatus, Str
 }
 
 // ---------------------------------------------------------------------------
+// System Info (hostname, RAM, drives)
+// ---------------------------------------------------------------------------
+
+fn get_hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "unknown".to_string())
+}
+
+fn get_ram_info() -> (u64, u64) {
+    let content = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let mut total_kb = 0u64;
+    let mut available_kb = 0u64;
+    for line in content.lines() {
+        if line.starts_with("MemTotal:") {
+            total_kb = line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+        } else if line.starts_with("MemAvailable:") {
+            available_kb = line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+        }
+    }
+    let used_kb = total_kb.saturating_sub(available_kb);
+    (total_kb * 1024, used_kb * 1024)
+}
+
+fn get_drives() -> Vec<crate::types::DriveInfo> {
+    let output = std::process::Command::new("df")
+        .args([
+            "-k",
+            "-x",
+            "tmpfs",
+            "-x",
+            "devtmpfs",
+            "-x",
+            "squashfs",
+            "-x",
+            "overlay",
+        ])
+        .output();
+
+    let stdout = match output {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).to_string(),
+        Err(_) => return vec![],
+    };
+
+    let mut drives = Vec::new();
+    for line in stdout.lines().skip(1) {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 6 {
+            continue;
+        }
+        let fs = parts[0];
+        if fs == "tmpfs" || fs == "devtmpfs" || fs == "none" || fs == "overlay" {
+            continue;
+        }
+        let mount_point = parts[5].to_string();
+        if mount_point.starts_with("/sys")
+            || mount_point.starts_with("/proc")
+            || mount_point.starts_with("/dev")
+            || mount_point.starts_with("/run")
+            || mount_point.starts_with("/snap")
+        {
+            continue;
+        }
+        drives.push(crate::types::DriveInfo {
+            mount_point,
+            total_bytes: parts[1].parse::<u64>().unwrap_or(0) * 1024,
+            used_bytes: parts[2].parse::<u64>().unwrap_or(0) * 1024,
+            available_bytes: parts[3].parse::<u64>().unwrap_or(0) * 1024,
+            usage_percent: parts[4].trim_end_matches('%').parse().unwrap_or(0.0),
+        });
+    }
+    drives
+}
+
+#[tauri::command]
+pub async fn get_system_info() -> Result<crate::types::SystemInfo, String> {
+    tokio::task::spawn_blocking(move || {
+        let hostname = get_hostname();
+        let (ram_total, ram_used) = get_ram_info();
+        let drives = get_drives();
+        Ok(crate::types::SystemInfo {
+            hostname,
+            ram_total_bytes: ram_total,
+            ram_used_bytes: ram_used,
+            drives,
+        })
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 

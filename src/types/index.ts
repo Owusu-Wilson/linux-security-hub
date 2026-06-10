@@ -9,6 +9,21 @@ export interface DashboardStatus {
   highAlertCount: number;
 }
 
+export interface DriveInfo {
+  mountPoint: string;
+  totalBytes: number;
+  usedBytes: number;
+  availableBytes: number;
+  usagePercent: number;
+}
+
+export interface SystemInfo {
+  hostname: string;
+  ramTotalBytes: number;
+  ramUsedBytes: number;
+  drives: DriveInfo[];
+}
+
 export interface NetworkInfo {
   interfaceName: string;       // e.g. "wlan0", "eth0"
   connectionType: 'wifi' | 'ethernet' | 'other';
