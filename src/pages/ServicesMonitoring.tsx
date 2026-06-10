@@ -152,10 +152,16 @@ const ServicesMonitoring = () => {
     }
   };
 
-  const featuredServices = useMemo(
-    () => services.filter((s) => matchKnown(s.name)),
-    [services]
-  );
+  const featuredServices = useMemo(() => {
+    const seen = new Set<string>();
+    return services.filter((s) => {
+      const known = matchKnown(s.name);
+      if (!known) return false;
+      if (seen.has(known.label)) return false;
+      seen.add(known.label);
+      return true;
+    });
+  }, [services]);
 
   const activeCategories = useMemo(() => {
     const cats = new Set(featuredServices.map((s) => matchKnown(s.name)!.category));
