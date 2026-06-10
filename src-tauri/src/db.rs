@@ -482,6 +482,7 @@ pub fn get_dns_block_categories(conn: &Connection) -> SqlResult<Vec<crate::types
             "malware" => ("Malware", "Known malicious and phishing domains"),
             "tracking" => ("Tracking", "Analytics and tracking domains"),
             "social" => ("Social", "Social media tracking and widgets"),
+            "nsfw" => ("NSFW", "Adult content domains"),
             "custom" => ("Custom", "Manually added domains"),
             _ => ("Other", "Uncategorized blocked domains"),
         };
@@ -500,6 +501,14 @@ pub fn set_dns_category_enabled(conn: &Connection, category: &str, enabled: bool
     conn.execute(
         "UPDATE dns_block_entries SET enabled = ?1 WHERE category = ?2",
         params![enabled as i32, category],
+    )?;
+    Ok(())
+}
+
+pub fn set_dns_entry_enabled(conn: &Connection, domain: &str, enabled: bool) -> SqlResult<()> {
+    conn.execute(
+        "UPDATE dns_block_entries SET enabled = ?1 WHERE domain = ?2",
+        params![enabled as i32, domain],
     )?;
     Ok(())
 }

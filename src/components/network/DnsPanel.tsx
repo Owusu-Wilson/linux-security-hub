@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import {
   Plus, Trash2, Download, Filter,
-  ShieldCheck, ShieldAlert, Ban,
+  ShieldCheck, Ban, Play, Pause,
 } from 'lucide-react';
 import type { DnsBlockEntry, DnsBlockStats } from '../../types';
 
@@ -12,22 +12,90 @@ interface Props {
   onSetup: () => void;
   onAdd: (domain: string, category: string) => Promise<void>;
   onRemove: (domain: string) => Promise<void>;
+  onSetEntryEnabled: (domain: string, enabled: boolean) => Promise<void>;
   onToggleCategory: (category: string, enabled: boolean) => Promise<void>;
   onImport: () => Promise<void>;
   onFilterChange: (cat: string) => Promise<void>;
 }
 
-const CATEGORIES = ['all', 'ads', 'malware', 'tracking', 'social', 'custom'] as const;
+const CATEGORIES = ['all', 'ads', 'malware', 'tracking', 'social', 'nsfw', 'custom'] as const;
 
 const DnsPanel = ({
   dnsBlockList, dnsStats, dnsNeedsSetup,
-  onSetup, onAdd, onRemove, onToggleCategory, onImport, onFilterChange,
+  onSetup, onAdd, onRemove, onSetEntryEnabled,
+  onToggleCategory, onImport, onFilterChange,
 }: Props) => {
   const [adding, setAdding] = useState(false);
   const [toggling, setToggling] = useState<string | null>(null);
   const [newDomain, setNewDomain] = useState('');
   const [newCategory, setNewCategory] = useState('custom');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkProcessing, setBulkProcessing] = useState(false);
+
+  const allSelected = dnsBlockList.length > 0 && selected.size === dnsBlockList.length;
+
+  const handleSelectAll = () => {
+    if (allSelected) {
+      setSelected(new Set());
+    } else {
+      setSelected(new Set(dnsBlockList.map((e) => e.domain)));
+    }
+  };
+
+  const handleSelectOne = (domain: string) => {
+    const next = new Set(selected);
+    if (next.has(domain)) {
+      next.delete(domain);
+    } else {
+      next.add(domain);
+    }
+    setSelected(next);
+  };
+
+  const clearSelection = useCallback(() => setSelected(new Set()), []);
+
+  const handleBulkDelete = async () => {
+    setBulkProcessing(true);
+    try {
+      for (const domain of selected) {
+        await onRemove(domain);
+      }
+      clearSelection();
+    } finally {
+      setBulkProcessing(false);
+    }
+  };
+
+  const handleBulkPause = async () => {
+    setBulkProcessing(true);
+    try {
+      for (const domain of selected) {
+        const entry = dnsBlockList.find((e) => e.domain === domain);
+        if (entry?.enabled) {
+          await onSetEntryEnabled(domain, false);
+        }
+      }
+      clearSelection();
+    } finally {
+      setBulkProcessing(false);
+    }
+  };
+
+  const handleBulkResume = async () => {
+    setBulkProcessing(true);
+    try {
+      for (const domain of selected) {
+        const entry = dnsBlockList.find((e) => e.domain === domain);
+        if (entry && !entry.enabled) {
+          await onSetEntryEnabled(domain, true);
+        }
+      }
+      clearSelection();
+    } finally {
+      setBulkProcessing(false);
+    }
+  };
 
   const handleAdd = async () => {
     const domain = newDomain.trim();
@@ -52,6 +120,7 @@ const DnsPanel = ({
 
   const handleFilterChange = async (cat: string) => {
     setCategoryFilter(cat);
+    setSelected(new Set());
     await onFilterChange(cat);
   };
 
@@ -60,13 +129,13 @@ const DnsPanel = ({
       {dnsNeedsSetup && (
         <div className="net-dns-onboarding">
           <div className="net-dns-onboarding-icon">
-            <ShieldAlert size={24} />
+            <ShieldCheck size={24} />
           </div>
           <div className="net-dns-onboarding-body">
             <h3 className="net-dns-onboarding-title">Set Up DNS Blocking</h3>
             <p className="net-dns-onboarding-text">
-              DNS blocking needs permission to modify system DNS files.
-              Click below to set this up once — after that, blocking works silently without any password prompts.
+              DNS blocking writes to <code>/etc/hosts</code> to block domains.
+              Click below to make it writable once — after that, blocking works silently.
             </p>
           </div>
           <button className="net-btn-primary" onClick={onSetup} disabled={adding}>
@@ -80,12 +149,8 @@ const DnsPanel = ({
         <h2 className="net-section-title">DNS Block</h2>
         <div className="net-dns-meta">
           {dnsStats && (
-            <span className={`net-dns-mode net-dns-mode--${dnsStats.mode}`}>
-              {dnsStats.mode === 'dnsmasq'
-                ? <><ShieldCheck size={14} /> dnsmasq</>
-                : dnsStats.mode === 'hosts'
-                  ? <><ShieldAlert size={14} /> /etc/hosts</>
-                  : <><Ban size={14} /> not active</>}
+            <span className="net-dns-mode net-dns-mode--hosts">
+              <ShieldCheck size={14} /> /etc/hosts
             </span>
           )}
           <span className="net-badge">{dnsStats?.totalBlocked ?? dnsBlockList.length}</span>
@@ -139,6 +204,7 @@ const DnsPanel = ({
             <option value="malware">Malware</option>
             <option value="tracking">Tracking</option>
             <option value="social">Social</option>
+            <option value="nsfw">NSFW</option>
           </select>
           <button
             className="net-btn-primary"
@@ -162,6 +228,57 @@ const DnsPanel = ({
         </div>
       </div>
 
+      {/* Bulk action bar */}
+      {selected.size > 0 && (
+        <div
+          style={{
+            display: 'flex', alignItems: 'center', gap: 12,
+            padding: '8px 12px', marginBottom: 8,
+            background: 'var(--color-surface-2)', borderRadius: 6,
+            fontSize: 13,
+          }}
+        >
+          <span style={{ color: 'var(--color-secondary)' }}>
+            {selected.size} selected
+          </span>
+          <button
+            className="net-btn-primary"
+            onClick={handleBulkDelete}
+            disabled={bulkProcessing}
+            style={{ background: '#991b1b', borderColor: '#991b1b' }}
+          >
+            <Trash2 size={13} />
+            Delete
+          </button>
+          <button
+            className="net-btn-secondary"
+            onClick={handleBulkPause}
+            disabled={bulkProcessing}
+          >
+            <Pause size={13} />
+            Pause
+          </button>
+          <button
+            className="net-btn-secondary"
+            onClick={handleBulkResume}
+            disabled={bulkProcessing}
+          >
+            <Play size={13} />
+            Resume
+          </button>
+          <button
+            style={{
+              marginLeft: 'auto', background: 'none', border: 'none',
+              cursor: 'pointer', color: 'var(--color-muted)', fontSize: 13,
+            }}
+            onClick={clearSelection}
+            disabled={bulkProcessing}
+          >
+            Clear
+          </button>
+        </div>
+      )}
+
       <div className="net-dns-filter">
         <Filter size={14} className="net-dns-filter-icon" />
         <div className="net-dns-filter-tabs">
@@ -181,6 +298,15 @@ const DnsPanel = ({
         <table className="net-table">
           <thead>
             <tr>
+              <th style={{ width: 36, padding: '8px 4px 8px 12px' }}>
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={handleSelectAll}
+                  style={{ cursor: 'pointer' }}
+                  aria-label="Select all"
+                />
+              </th>
               <th>Domain</th>
               <th>Category</th>
               <th>Source</th>
@@ -190,13 +316,27 @@ const DnsPanel = ({
           </thead>
           <tbody>
             {dnsBlockList.length === 0 ? (
-              <tr><td colSpan={5} className="net-empty">
+              <tr><td colSpan={6} className="net-empty">
                 {dnsStats && dnsStats.totalBlocked === 0
                   ? 'No blocked domains. Import a blocklist to get started.'
                   : 'No domains in this category.'}
               </td></tr>
             ) : dnsBlockList.map((entry) => (
-              <tr key={entry.domain} className={!entry.enabled ? 'net-row-disabled' : ''}>
+              <tr
+                key={entry.domain}
+                className={!entry.enabled ? 'net-row-disabled' : ''}
+                style={{ cursor: 'pointer' }}
+                onClick={() => handleSelectOne(entry.domain)}
+              >
+                <td style={{ padding: '8px 4px 8px 12px', width: 36 }} onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    checked={selected.has(entry.domain)}
+                    onChange={() => handleSelectOne(entry.domain)}
+                    style={{ cursor: 'pointer' }}
+                    aria-label={`Select ${entry.domain}`}
+                  />
+                </td>
                 <td className="net-mono">
                   {!entry.enabled && <Ban size={12} style={{ marginRight: 4, opacity: 0.5 }} />}
                   {entry.domain}
@@ -210,7 +350,7 @@ const DnsPanel = ({
                 <td className="net-muted">
                   {entry.addedAt ? new Date(entry.addedAt).toLocaleDateString() : '—'}
                 </td>
-                <td>
+                <td onClick={(e) => e.stopPropagation()}>
                   <button
                     className="net-icon-btn net-icon-btn--danger"
                     onClick={() => onRemove(entry.domain)}

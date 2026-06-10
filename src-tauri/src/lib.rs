@@ -55,6 +55,7 @@ pub fn run() {
             network::setup_dns_privileges,
             network::add_dns_block_entry,
             network::remove_dns_block_entry,
+            network::set_dns_entry_enabled,
             network::toggle_dns_category,
             network::import_dns_blocklist,
             network::get_network_info,

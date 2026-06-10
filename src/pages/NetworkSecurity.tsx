@@ -14,6 +14,7 @@ import {
   setupDnsPrivileges,
   addDnsBlockEntry,
   removeDnsBlockEntry,
+  setDnsEntryEnabled,
   toggleDnsCategory,
   importDnsBlocklist,
   getNetworkUsage,
@@ -100,43 +101,86 @@ const NetworkSecurity = () => {
   };
 
   const handleAddDomain = async (domain: string, category: string) => {
-    const updated = await addDnsBlockEntry(domain, category);
-    setDnsBlockList(updated);
-    const stats = await getDnsBlockStats();
-    setDnsStats(stats);
+    try {
+      const updated = await addDnsBlockEntry(domain, category);
+      setDnsBlockList(updated);
+      const stats = await getDnsBlockStats();
+      setDnsStats(stats);
+      clearError('network-dns');
+    } catch (err) {
+      setError('network-dns', String(err));
+    }
   };
 
   const handleRemoveDomain = async (domain: string) => {
-    const updated = await removeDnsBlockEntry(domain);
-    setDnsBlockList(updated);
-    const stats = await getDnsBlockStats();
-    setDnsStats(stats);
+    try {
+      const updated = await removeDnsBlockEntry(domain);
+      setDnsBlockList(updated);
+      const stats = await getDnsBlockStats();
+      setDnsStats(stats);
+      clearError('network-dns');
+    } catch (err) {
+      setError('network-dns', String(err));
+    }
   };
 
   const handleToggleCategory = async (category: string, enabled: boolean) => {
-    const stats = await toggleDnsCategory(category, enabled);
-    setDnsStats(stats);
-    const list = await getDnsBlockList();
-    setDnsBlockList(list);
+    try {
+      const stats = await toggleDnsCategory(category, enabled);
+      setDnsStats(stats);
+      const list = await getDnsBlockList();
+      setDnsBlockList(list);
+      clearError('network-dns');
+    } catch (err) {
+      setError('network-dns', String(err));
+    }
+  };
+
+  const handleSetEntryEnabled = async (domain: string, enabled: boolean) => {
+    try {
+      const list = await setDnsEntryEnabled(domain, enabled);
+      setDnsBlockList(list);
+      const stats = await getDnsBlockStats();
+      setDnsStats(stats);
+      clearError('network-dns');
+    } catch (err) {
+      setError('network-dns', String(err));
+    }
   };
 
   const handleImportBlocklist = async () => {
-    const stats = await importDnsBlocklist('all');
-    setDnsStats(stats);
-    const list = await getDnsBlockList();
-    setDnsBlockList(list);
+    try {
+      const stats = await importDnsBlocklist('all');
+      setDnsStats(stats);
+      const list = await getDnsBlockList();
+      setDnsBlockList(list);
+      clearError('network-dns');
+    } catch (err) {
+      setError('network-dns', String(err));
+    }
   };
 
   const handleSetupDns = async () => {
-    const stats = await setupDnsPrivileges();
-    setDnsStats(stats);
-    setDnsNeedsSetup(false);
-    clearError('network-dns');
+    try {
+      const stats = await setupDnsPrivileges();
+      setDnsStats(stats);
+      setDnsNeedsSetup(false);
+      const list = await getDnsBlockList();
+      setDnsBlockList(list);
+      clearError('network-dns');
+    } catch (err) {
+      setError('network-dns', String(err));
+    }
   };
 
   const handleFilterChange = async (cat: string) => {
-    const list = await getDnsBlockList(cat === 'all' ? undefined : cat);
-    setDnsBlockList(list);
+    try {
+      const list = await getDnsBlockList(cat === 'all' ? undefined : cat);
+      setDnsBlockList(list);
+      clearError('network-dns');
+    } catch (err) {
+      setError('network-dns', String(err));
+    }
   };
 
   return (
@@ -189,6 +233,7 @@ const NetworkSecurity = () => {
             onAdd={handleAddDomain}
             onRemove={handleRemoveDomain}
             onToggleCategory={handleToggleCategory}
+            onSetEntryEnabled={handleSetEntryEnabled}
             onImport={handleImportBlocklist}
             onFilterChange={handleFilterChange}
           />

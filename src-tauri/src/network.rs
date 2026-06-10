@@ -454,57 +454,33 @@ pub async fn toggle_firewall(enable: bool) -> Result<FirewallStatus, String> {
     }).await.map_err(|e| format!("join_error:{e}"))?
 }
 
-// ── DNS Block List ────────────────────────────────────────────────────────────
-
-const DNSMASQ_CONF_DIR: &str = "/etc/dnsmasq.d";
-const DNSMASQ_CONF_FILE: &str = "/etc/dnsmasq.d/lsc-dns-block.conf";
+// ── DNS Block List (hosts-only) ───────────────────────────────────────────────
 
 fn read_hosts() -> Result<String, String> {
     fs::read_to_string(HOSTS_PATH).map_err(|e| format!("io_error:hosts: {}", e))
 }
 
-fn is_dnsmasq_available() -> bool {
+fn is_pkexec_available() -> bool {
     Command::new("which")
-        .arg("dnsmasq")
+        .arg("pkexec")
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
 }
 
-fn dnsmasq_mode() -> &'static str {
-    if is_dnsmasq_available() {
-        "dnsmasq"
-    } else {
-        "hosts"
-    }
-}
-
-/// Check if we can write to the target DNS file/directory without elevation.
 fn has_dns_write_access() -> bool {
-    if is_dnsmasq_available() {
-        // Check if /etc/dnsmasq.d is writable
-        std::fs::metadata(DNSMASQ_CONF_DIR)
-            .map(|m| m.permissions().readonly() == false)
-            .unwrap_or(false)
-    } else {
-        // /etc/hosts is never writable without root
-        false
-    }
+    fs::write(HOSTS_PATH, "").is_ok()
+        || is_pkexec_available()
 }
 
-/// One-time privilege setup: make /etc/dnsmasq.d writable by the current user.
-/// Uses pkexec once; after this all DNS block operations work without prompts.
+/// One-time privilege setup: chown /etc/hosts to the current user so all
+/// subsequent writes happen without pkexec prompts.
 fn run_dns_privilege_setup() -> Result<(), String> {
     let user = std::env::var("USER")
         .or_else(|_| std::env::var("LOGNAME"))
         .unwrap_or_else(|_| "root".to_string());
 
-    let script = format!(
-        "mkdir -p {DNSMASQ_CONF_DIR} && \
-         chown {user}:{user} {DNSMASQ_CONF_DIR} && \
-         chmod 755 {DNSMASQ_CONF_DIR} && \
-         (systemctl enable --now dnsmasq 2>/dev/null || true)"
-    );
+    let script = format!("chown {user}:{user} /etc/hosts && chmod 644 /etc/hosts");
 
     let status = Command::new("pkexec")
         .args(["bash", "-c", &script])
@@ -512,87 +488,54 @@ fn run_dns_privilege_setup() -> Result<(), String> {
         .map_err(|e| format!("pkexec_not_found: {e}"))?;
 
     if !status.success() {
-        return Err("permission_denied: Administrator password required to set up DNS blocking".to_string());
+        return Err("permission_denied: Administrator password required".to_string());
     }
-
-    // Verify it worked
     if !has_dns_write_access() {
-        return Err("setup_failed: DNS blocking setup completed but directory is still not writable".to_string());
+        return Err("setup_failed: /etc/hosts is still not writable after setup".to_string());
     }
-
     Ok(())
 }
 
-/// Write DNS block content — tries direct write first (after one-time setup),
-/// falls back to pkexec only if needed.
-fn write_dns_file(path: &str, content: &str) -> Result<(), String> {
-    match fs::write(path, content) {
+/// Write to /etc/hosts — tries direct write first (after one-time setup makes it
+/// writable), falls back to pkexec if still owned by root.
+fn write_hosts_file(content: &str) -> Result<(), String> {
+    match fs::write(HOSTS_PATH, content) {
         Ok(()) => Ok(()),
         Err(_) => {
-            // Fallback: pkexec cp via temp file
             let temp = std::env::temp_dir().join(format!("lsc-{}.tmp", std::process::id()));
             std::fs::write(&temp, content).map_err(|e| format!("io_error:temp: {}", e))?;
             let pkexec_status = Command::new("pkexec")
-                .args(["cp", temp.to_str().unwrap_or(""), path])
+                .args(["cp", temp.to_str().unwrap_or(""), HOSTS_PATH])
                 .status();
             let _ = std::fs::remove_file(temp);
             match pkexec_status {
                 Ok(s) if s.success() => Ok(()),
                 Ok(_) => Err("permission_denied: Administrator password required".to_string()),
-                Err(e) => Err(format!("permission_denied: cannot write {} ({})", path, e)),
+                Err(e) => Err(format!("permission_denied: cannot write {} ({})", HOSTS_PATH, e)),
             }
         }
     }
 }
 
-/// Sync enabled DB entries to the active blocking file (dnsmasq config or /etc/hosts).
+/// Sync enabled DB entries to /etc/hosts.
 fn sync_dns_block_to_system(conn: &Connection) -> Result<(), String> {
     let entries = db::get_dns_block_entries(conn, None, true)
         .map_err(|e| format!("db_error:{e}"))?;
 
-    if is_dnsmasq_available() {
-        // Ensure config dir exists (try direct first, then pkexec)
-        if std::fs::create_dir_all(DNSMASQ_CONF_DIR).is_err() {
-            let _ = Command::new("pkexec")
-                .args(["mkdir", "-p", DNSMASQ_CONF_DIR])
-                .status();
-        }
+    let hosts_content = read_hosts().unwrap_or_default();
+    let preserved: Vec<&str> = hosts_content
+        .lines()
+        .filter(|line| !line.contains(LSC_MARKER))
+        .collect();
 
-        let lines: Vec<String> = entries
-            .iter()
-            .map(|e| format!("address=/{}/0.0.0.0", e.domain))
-            .collect();
-        let content = lines.join("\n") + "\n";
-
-        write_dns_file(DNSMASQ_CONF_FILE, &content)?;
-
-        // Best-effort reload — try direct systemctl first, then pkexec, then killall
-        let _ = Command::new("systemctl")
-            .args(["reload", "dnsmasq"])
-            .status();
-        let _ = Command::new("pkexec")
-            .args(["systemctl", "reload", "dnsmasq"])
-            .status();
-        let _ = Command::new("killall")
-            .args(["-HUP", "dnsmasq"])
-            .status();
-    } else {
-        // Fallback: rewrite /etc/hosts, preserving non-LSC lines
-        let hosts_content = read_hosts().unwrap_or_default();
-        let preserved: Vec<&str> = hosts_content
-            .lines()
-            .filter(|line| !line.contains(LSC_MARKER))
-            .collect();
-
-        let mut new_content = preserved.join("\n");
-        if !new_content.ends_with('\n') {
-            new_content.push('\n');
-        }
-        for entry in entries {
-            new_content.push_str(&format!("0.0.0.0 {} {} {}\n", entry.domain, LSC_MARKER, entry.added_at));
-        }
-        write_dns_file(HOSTS_PATH, &new_content)?;
+    let mut new_content = preserved.join("\n");
+    if !new_content.ends_with('\n') {
+        new_content.push('\n');
     }
+    for entry in entries {
+        new_content.push_str(&format!("0.0.0.0 {} {} {}\n", entry.domain, LSC_MARKER, entry.added_at));
+    }
+    write_hosts_file(&new_content)?;
 
     Ok(())
 }
@@ -620,6 +563,14 @@ fn seed_default_blocklist(conn: &Connection) -> Result<(), String> {
             "pixel.instagram.com", "analytics.instagram.com",
             "ads.pinterest.com", "analytics.pinterest.com",
             "ads.snapchat.com", "sc-analytics.appspot.com",
+        ]),
+        ("nsfw", vec![
+            "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com",
+            "redtube.com", "youporn.com", "tube8.com", "porn.com",
+            "onlyfans.com", "chaturbate.com", "stripchat.com", "cam4.com",
+            "nhentai.net", "hentaihaven.org", "18comic.vip",
+            "adultfriendfinder.com", "flirt4free.com", "myfreecams.com",
+            "spankwire.com", "keezmovies.com",
         ]),
     ];
 
@@ -663,7 +614,7 @@ pub async fn get_dns_block_stats(app: AppHandle) -> Result<DnsBlockStats, String
         let total = db::get_dns_block_enabled_count(&conn)
             .map_err(|e| format!("db_error:{e}"))?;
         Ok(DnsBlockStats {
-            mode: dnsmasq_mode().to_string(),
+            mode: "hosts".to_string(),
             total_blocked: total,
             categories,
             needs_setup: !has_dns_write_access(),
@@ -679,16 +630,20 @@ pub async fn check_dns_privileges() -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn setup_dns_privileges() -> Result<DnsBlockStats, String> {
-    tokio::task::spawn_blocking(|| {
+pub async fn setup_dns_privileges(app: AppHandle) -> Result<DnsBlockStats, String> {
+    tokio::task::spawn_blocking(move || {
         run_dns_privilege_setup()?;
-        // Return fresh stats
-        let categories = db::get_dns_block_categories(&Connection::open_in_memory()
-            .map_err(|e| format!("db_error:{e}"))?)
-            .unwrap_or_default();
+        let state = app.state::<db::DbState>();
+        let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+        seed_default_blocklist(&conn)?;
+        sync_dns_block_to_system(&conn)?;
+        let categories = db::get_dns_block_categories(&conn)
+            .map_err(|e| format!("db_error:{e}"))?;
+        let total = db::get_dns_block_enabled_count(&conn)
+            .map_err(|e| format!("db_error:{e}"))?;
         Ok(DnsBlockStats {
-            mode: dnsmasq_mode().to_string(),
-            total_blocked: 0,
+            mode: "hosts".to_string(),
+            total_blocked: total,
             categories,
             needs_setup: false,
         })
@@ -736,6 +691,24 @@ pub async fn remove_dns_block_entry(
 }
 
 #[tauri::command]
+pub async fn set_dns_entry_enabled(
+    app: AppHandle,
+    domain: String,
+    enabled: bool,
+) -> Result<Vec<DnsBlockEntry>, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<db::DbState>();
+        let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+        db::set_dns_entry_enabled(&conn, &domain, enabled)
+            .map_err(|e| format!("db_error:{e}"))?;
+        sync_dns_block_to_system(&conn)?;
+        let entries = db::get_dns_block_entries(&conn, None, false)
+            .map_err(|e| format!("db_error:{e}"))?;
+        Ok(entries)
+    }).await.map_err(|e| format!("join_error:{e}"))?
+}
+
+#[tauri::command]
 pub async fn toggle_dns_category(
     app: AppHandle,
     category: String,
@@ -752,7 +725,7 @@ pub async fn toggle_dns_category(
         let total = db::get_dns_block_enabled_count(&conn)
             .map_err(|e| format!("db_error:{e}"))?;
         Ok(DnsBlockStats {
-            mode: dnsmasq_mode().to_string(),
+            mode: "hosts".to_string(),
             total_blocked: total,
             categories,
             needs_setup: !has_dns_write_access(),
@@ -769,13 +742,8 @@ pub async fn import_dns_blocklist(
         let state = app.state::<db::DbState>();
         let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
 
-        // Check if table is empty — seed defaults on first use
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM dns_block_entries", [], |r| r.get(0))
-            .unwrap_or(0);
-        if count == 0 {
-            seed_default_blocklist(&conn)?;
-        }
+        // Always seed (upsert skips existing, adds new categories like nsfw)
+        seed_default_blocklist(&conn)?;
 
         sync_dns_block_to_system(&conn)?;
         let categories = db::get_dns_block_categories(&conn)
@@ -783,7 +751,7 @@ pub async fn import_dns_blocklist(
         let total = db::get_dns_block_enabled_count(&conn)
             .map_err(|e| format!("db_error:{e}"))?;
         Ok(DnsBlockStats {
-            mode: dnsmasq_mode().to_string(),
+            mode: "hosts".to_string(),
             total_blocked: total,
             categories,
             needs_setup: !has_dns_write_access(),
