@@ -6,71 +6,91 @@ type Tab = 'services' | 'processes';
 type StateFilter = 'all' | 'active' | 'inactive';
 
 // ---------------------------------------------------------------------------
+// Service categories
+// ---------------------------------------------------------------------------
+type ServiceCategory = 'web' | 'database' | 'container' | 'networking' | 'security' | 'desktop' | 'monitoring' | 'cicd' | 'fileshare' | 'system';
+
+const CATEGORY_LABELS: Record<ServiceCategory, string> = {
+  web: 'Web Hosting',
+  database: 'Database',
+  container: 'Virtualization',
+  networking: 'Networking',
+  security: 'Security',
+  desktop: 'Desktop',
+  monitoring: 'Monitoring',
+  cicd: 'CI/CD',
+  fileshare: 'File Sharing',
+  system: 'System',
+};
+
+// ---------------------------------------------------------------------------
 // Well-known services — logo from Simple Icons via jsDelivr CDN
 // ---------------------------------------------------------------------------
 interface KnownService {
   /** substring to match against the systemd unit name (lowercase) */
   match: string;
+  match2?: string;
   label: string;
   /** Simple Icons slug — https://simpleicons.org */
   icon: string;
   /** brand hex color */
   color: string;
+  category: ServiceCategory;
 }
 
 const KNOWN_SERVICES: KnownService[] = [
-  { match: 'apache2',    label: 'Apache',      icon: 'apache',         color: '#D22128' },
-  { match: 'httpd',      label: 'Apache',      icon: 'apache',         color: '#D22128' },
-  { match: 'nginx',      label: 'Nginx',       icon: 'nginx',          color: '#009639' },
-  { match: 'docker',     label: 'Docker',      icon: 'docker',         color: '#2496ED' },
-  { match: 'bluetooth',  label: 'Bluetooth',   icon: 'bluetooth',      color: '#0082FC' },
-  { match: 'mysql',      label: 'MySQL',       icon: 'mysql',          color: '#4479A1' },
-  { match: 'mariadb',    label: 'MariaDB',     icon: 'mariadb',        color: '#003545' },
-  { match: 'postgresql', label: 'PostgreSQL',  icon: 'postgresql',     color: '#4169E1' },
-  { match: 'redis',      label: 'Redis',       icon: 'redis',          color: '#FF4438' },
-  { match: 'mongodb',    label: 'MongoDB',     icon: 'mongodb',        color: '#47A248' },
-  { match: 'ssh',        label: 'SSH',         icon: 'openssh',        color: '#000000' },
-  { match: 'sshd',       label: 'SSH',         icon: 'openssh',        color: '#000000' },
-  { match: 'ufw',        label: 'UFW',         icon: 'ubuntu',         color: '#E95420' },
-  { match: 'firewalld',  label: 'Firewalld',   icon: 'redhat',         color: '#EE0000' },
-  { match: 'cups',       label: 'CUPS',        icon: 'linux',          color: '#FCC624' },
-  { match: 'avahi',      label: 'Avahi',       icon: 'linux',          color: '#FCC624' },
-  { match: 'NetworkManager', match2: 'networkmanager', label: 'NetworkManager', icon: 'gnome', color: '#4A86CF' },
-  { match: 'snapd',      label: 'Snapd',       icon: 'snapcraft',      color: '#82BEA0' },
-  { match: 'flatpak',    label: 'Flatpak',     icon: 'flatpak',        color: '#4A90D9' },
-  { match: 'containerd', label: 'containerd',  icon: 'containerd',     color: '#575757' },
-  { match: 'podman',     label: 'Podman',      icon: 'podman',         color: '#892CA0' },
-  { match: 'tor',        label: 'Tor',         icon: 'torproject',     color: '#7D4698' },
-  { match: 'openvpn',    label: 'OpenVPN',     icon: 'openvpn',        color: '#EA7E20' },
-  { match: 'wireguard',  label: 'WireGuard',   icon: 'wireguard',      color: '#88171A' },
-  { match: 'cron',       label: 'Cron',        icon: 'linux',          color: '#FCC624' },
-  { match: 'systemd-resolved', label: 'DNS Resolver', icon: 'linux',   color: '#FCC624' },
-  { match: 'gdm',        label: 'GDM',         icon: 'gnome',          color: '#4A86CF' },
-  { match: 'lightdm',    label: 'LightDM',     icon: 'linux',          color: '#FCC624' },
-  { match: 'pulseaudio', label: 'PulseAudio',  icon: 'pulseaudio',     color: '#F07D00' },
-  { match: 'pipewire',   label: 'PipeWire',    icon: 'linux',          color: '#FCC624' },
-  { match: 'smbd',       label: 'Samba',       icon: 'samba',          color: '#CC0000' },
-  { match: 'nmbd',       label: 'Samba',       icon: 'samba',          color: '#CC0000' },
-  { match: 'vsftpd',     label: 'vsftpd',      icon: 'linux',          color: '#FCC624' },
-  { match: 'postfix',    label: 'Postfix',     icon: 'linux',          color: '#FCC624' },
-  { match: 'fail2ban',   label: 'Fail2ban',    icon: 'linux',          color: '#FCC624' },
-  { match: 'elasticsearch', label: 'Elasticsearch', icon: 'elasticsearch', color: '#005571' },
-  { match: 'kibana',     label: 'Kibana',      icon: 'kibana',         color: '#005571' },
-  { match: 'grafana',    label: 'Grafana',     icon: 'grafana',        color: '#F46800' },
-  { match: 'prometheus', label: 'Prometheus',  icon: 'prometheus',     color: '#E6522C' },
-  { match: 'jenkins',    label: 'Jenkins',     icon: 'jenkins',        color: '#D24939' },
-  { match: 'gitlab',     label: 'GitLab',      icon: 'gitlab',         color: '#FC6D26' },
-] as (KnownService & { match2?: string })[];
+  { match: 'apache2',    label: 'Apache',      icon: 'apache',         color: '#D22128', category: 'web' },
+  { match: 'httpd',      label: 'Apache',      icon: 'apache',         color: '#D22128', category: 'web' },
+  { match: 'nginx',      label: 'Nginx',       icon: 'nginx',          color: '#009639', category: 'web' },
+  { match: 'docker',     label: 'Docker',      icon: 'docker',         color: '#2496ED', category: 'container' },
+  { match: 'bluetooth',  label: 'Bluetooth',   icon: 'bluetooth',      color: '#0082FC', category: 'desktop' },
+  { match: 'mysql',      label: 'MySQL',       icon: 'mysql',          color: '#4479A1', category: 'database' },
+  { match: 'mariadb',    label: 'MariaDB',     icon: 'mariadb',        color: '#003545', category: 'database' },
+  { match: 'postgresql', label: 'PostgreSQL',  icon: 'postgresql',     color: '#4169E1', category: 'database' },
+  { match: 'redis',      label: 'Redis',       icon: 'redis',          color: '#FF4438', category: 'database' },
+  { match: 'mongodb',    label: 'MongoDB',     icon: 'mongodb',        color: '#47A248', category: 'database' },
+  { match: 'ssh',        label: 'SSH',         icon: 'openssh',        color: '#000000', category: 'networking' },
+  { match: 'sshd',       label: 'SSH',         icon: 'openssh',        color: '#000000', category: 'networking' },
+  { match: 'ufw',        label: 'UFW',         icon: 'ubuntu',         color: '#E95420', category: 'security' },
+  { match: 'firewalld',  label: 'Firewalld',   icon: 'redhat',         color: '#EE0000', category: 'security' },
+  { match: 'cups',       label: 'CUPS',        icon: 'linux',          color: '#FCC624', category: 'desktop' },
+  { match: 'avahi',      label: 'Avahi',       icon: 'linux',          color: '#FCC624', category: 'networking' },
+  { match: 'NetworkManager', match2: 'networkmanager', label: 'NetworkManager', icon: 'gnome', color: '#4A86CF', category: 'networking' },
+  { match: 'snapd',      label: 'Snapd',       icon: 'snapcraft',      color: '#82BEA0', category: 'system' },
+  { match: 'flatpak',    label: 'Flatpak',     icon: 'flatpak',        color: '#4A90D9', category: 'system' },
+  { match: 'containerd', label: 'containerd',  icon: 'containerd',     color: '#575757', category: 'container' },
+  { match: 'podman',     label: 'Podman',      icon: 'podman',         color: '#892CA0', category: 'container' },
+  { match: 'tor',        label: 'Tor',         icon: 'torproject',     color: '#7D4698', category: 'security' },
+  { match: 'openvpn',    label: 'OpenVPN',     icon: 'openvpn',        color: '#EA7E20', category: 'networking' },
+  { match: 'wireguard',  label: 'WireGuard',   icon: 'wireguard',      color: '#88171A', category: 'networking' },
+  { match: 'cron',       label: 'Cron',        icon: 'linux',          color: '#FCC624', category: 'system' },
+  { match: 'systemd-resolved', label: 'DNS Resolver', icon: 'linux',   color: '#FCC624', category: 'networking' },
+  { match: 'gdm',        label: 'GDM',         icon: 'gnome',          color: '#4A86CF', category: 'desktop' },
+  { match: 'lightdm',    label: 'LightDM',     icon: 'linux',          color: '#FCC624', category: 'desktop' },
+  { match: 'pulseaudio', label: 'PulseAudio',  icon: 'pulseaudio',     color: '#F07D00', category: 'desktop' },
+  { match: 'pipewire',   label: 'PipeWire',    icon: 'linux',          color: '#FCC624', category: 'desktop' },
+  { match: 'smbd',       label: 'Samba',       icon: 'samba',          color: '#CC0000', category: 'fileshare' },
+  { match: 'nmbd',       label: 'Samba',       icon: 'samba',          color: '#CC0000', category: 'fileshare' },
+  { match: 'vsftpd',     label: 'vsftpd',      icon: 'linux',          color: '#FCC624', category: 'fileshare' },
+  { match: 'postfix',    label: 'Postfix',     icon: 'linux',          color: '#FCC624', category: 'system' },
+  { match: 'fail2ban',   label: 'Fail2ban',    icon: 'linux',          color: '#FCC624', category: 'security' },
+  { match: 'elasticsearch', label: 'Elasticsearch', icon: 'elasticsearch', color: '#005571', category: 'database' },
+  { match: 'kibana',     label: 'Kibana',      icon: 'kibana',         color: '#005571', category: 'monitoring' },
+  { match: 'grafana',    label: 'Grafana',     icon: 'grafana',        color: '#F46800', category: 'monitoring' },
+  { match: 'prometheus', label: 'Prometheus',  icon: 'prometheus',     color: '#E6522C', category: 'monitoring' },
+  { match: 'jenkins',    label: 'Jenkins',     icon: 'jenkins',        color: '#D24939', category: 'cicd' },
+  { match: 'gitlab',     label: 'GitLab',      icon: 'gitlab',         color: '#FC6D26', category: 'cicd' },
+];
+
+function matchKnown(name: string): KnownService | undefined {
+  const lower = name.toLowerCase();
+  return KNOWN_SERVICES.find(
+    (k) => lower.includes(k.match.toLowerCase()) || (k.match2 && lower.includes(k.match2.toLowerCase()))
+  );
+}
 
 function simpleIconUrl(slug: string) {
   return `https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/${slug}.svg`;
-}
-
-function matchKnown(name: string): (KnownService & { match2?: string }) | undefined {
-  const lower = name.toLowerCase();
-  return (KNOWN_SERVICES as (KnownService & { match2?: string })[]).find(
-    (k) => lower.includes(k.match.toLowerCase()) || (k.match2 && lower.includes(k.match2.toLowerCase()))
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -84,6 +104,7 @@ const ServicesMonitoring = () => {
   const [servicesLoading, setServicesLoading] = useState(false);
   const [servicesError, setServicesError] = useState<string | null>(null);
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<ServiceCategory | 'all'>('all');
 
   const [processes, setProcesses] = useState<ProcessInfo[]>([]);
   const [processesLoading, setProcessesLoading] = useState(false);
@@ -131,11 +152,28 @@ const ServicesMonitoring = () => {
     }
   };
 
-  // Split into featured (known) and regular
   const featuredServices = useMemo(
     () => services.filter((s) => matchKnown(s.name)),
     [services]
   );
+
+  const activeCategories = useMemo(() => {
+    const cats = new Set(featuredServices.map((s) => matchKnown(s.name)!.category));
+    return Array.from(cats);
+  }, [featuredServices]);
+
+  const groupedFeatured = useMemo(() => {
+    const filtered = categoryFilter === 'all'
+      ? featuredServices
+      : featuredServices.filter((s) => matchKnown(s.name)!.category === categoryFilter);
+    const groups = new Map<ServiceCategory, ServiceInfo[]>();
+    for (const s of filtered) {
+      const cat = matchKnown(s.name)!.category;
+      if (!groups.has(cat)) groups.set(cat, []);
+      groups.get(cat)!.push(s);
+    }
+    return groups;
+  }, [featuredServices, categoryFilter]);
 
   const filteredServices = useMemo(() => {
     const regular = services.filter((s) => !matchKnown(s.name));
@@ -180,21 +218,41 @@ const ServicesMonitoring = () => {
 
           {!servicesLoading && !servicesError && (
             <>
-              {/* Featured / well-known services */}
+              {/* Category filter bar */}
               {featuredServices.length > 0 && (
-                <div style={{ marginBottom: '32px' }}>
+                <div style={{ display: 'flex', gap: '6px', marginBottom: '16px', flexWrap: 'wrap' }}>
+                  {['all', ...activeCategories].map((cat) => (
+                    <button
+                      key={cat}
+                      onClick={() => setCategoryFilter(cat as ServiceCategory | 'all')}
+                      style={{
+                        padding: '5px 14px', borderRadius: '20px', border: 'none', cursor: 'pointer',
+                        fontSize: '12px', fontWeight: 500,
+                        background: categoryFilter === cat ? '#6366f1' : '#1e2535',
+                        color: categoryFilter === cat ? '#fff' : '#94a3b8',
+                      }}
+                    >
+                      {cat === 'all' ? 'All' : CATEGORY_LABELS[cat as ServiceCategory]}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Grouped featured services */}
+              {featuredServices.length > 0 && Array.from(groupedFeatured.entries()).map(([cat, svcs]) => (
+                <div key={cat} style={{ marginBottom: '28px' }}>
                   <div style={{ fontSize: '12px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '12px' }}>
-                    Installed Services
+                    {CATEGORY_LABELS[cat]} ({svcs.length})
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-                    {featuredServices.map((s) => (
+                    {svcs.map((s) => (
                       <FeaturedCard key={s.name} service={s} onToggleStartup={handleToggleStartup} />
                     ))}
                   </div>
                 </div>
-              )}
+              ))}
 
-              {/* Filter bar */}
+              {/* State filter bar */}
               <div style={{ display: 'flex', gap: '6px', marginBottom: '14px' }}>
                 {(['all', 'active', 'inactive'] as StateFilter[]).map((f) => (
                   <button
