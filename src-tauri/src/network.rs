@@ -1,5 +1,5 @@
 use crate::db::{self, aggregate_by_day, aggregate_by_hour, aggregate_by_connection, delete_network_usage, get_all_usage_records, insert_usage_record};
-use crate::types::{ActiveConnection, DnsBlockEntry, DnsBlockStats, FirewallStatus, NetworkDevice, NetworkInfo, NetworkInterfaceStats, NetworkUsageStats, OpenPort};
+use crate::types::{ActiveConnection, DnsBlockEntry, DnsBlockStats, FirewallStatus, NetworkDevice, NetworkInfo, NetworkInterfaceStats, NetworkUsageStats, NmapPort, NmapResult, OpenPort};
 use rusqlite::Connection;
 use chrono::Utc;
 use oui_data::lookup;
@@ -16,24 +16,87 @@ const HOSTS_PATH: &str = "/etc/hosts";
 fn classify_by_vendor(vendor: &str) -> String {
     let v = vendor.to_lowercase();
     match () {
-        _ if v.contains("apple")                          => "Phone/Laptop".into(),
-        _ if v.contains("samsung")                        => "Phone/TV".into(),
+        // Laptop / Desktop
         _ if v.contains("intel")                          => "Laptop/Desktop".into(),
-        _ if v.contains("raspberry")                      => "IoT/SBC".into(),
-        _ if v.contains("cisco")                          => "Network Equipment".into(),
+        _ if v.contains("dell")                           => "Laptop/Desktop".into(),
+        _ if v.contains("lenovo")                         => "Laptop/Desktop".into(),
+        _ if v.contains("hewlett packard")
+            || v.contains("hp inc")
+            || v.contains("hp, inc")                      => "Laptop/Desktop".into(),
+        _ if v.contains("acer")                           => "Laptop/Desktop".into(),
+        _ if v.contains("microsoft") && !v.contains("xbox") => "Laptop/Desktop".into(),
+        _ if v.contains("asus") && !v.contains("network") => "Laptop/Desktop".into(),
+
+        // Phone / Tablet
+        _ if v.contains("apple")                          => "Phone/Tablet".into(),
+        _ if v.contains("samsung") && !v.contains("print") => "Phone/Tablet".into(),
+        _ if v.contains("google") && !v.contains("nest")  => "Phone/Chromecast".into(),
+        _ if v.contains("oneplus")                        => "Phone".into(),
+        _ if v.contains("lg electronics")                 => "Phone/TV".into(),
+        _ if v.contains("nokia")                          => "Phone".into(),
+        _ if v.contains("xiaomi") && !v.contains("router")  => "Phone/IoT".into(),
+        _ if v.contains("oppo") || v.contains("vivo")     => "Phone".into(),
+        _ if v.contains("huawei") && !v.contains("router") => "Phone".into(),
+        _ if v.contains("sony mobile")                    => "Phone".into(),
+        _ if v.contains("motorola")                       => "Phone".into(),
+        _ if v.contains("htc")                            => "Phone".into(),
+
+        // Router / Access Point / Network Equipment
         _ if v.contains("tp-link") || v.contains("tplink") => "Router/AP".into(),
+        _ if v.contains("netgear")                        => "Router/AP".into(),
+        _ if v.contains("asus") && v.contains("network")  => "Router/AP".into(),
+        _ if v.contains("linksys")                        => "Router/AP".into(),
+        _ if v.contains("d-link") || v.contains("dlink")  => "Router/AP".into(),
+        _ if v.contains("cisco")                          => "Network Equipment".into(),
         _ if v.contains("ubiquiti")                       => "Network Equipment".into(),
         _ if v.contains("mikrotik")                       => "Network Equipment".into(),
-        _ if v.contains("netgear")                        => "Router/AP".into(),
-        _ if v.contains("asus")                           => "Router/Laptop".into(),
+        _ if v.contains("huawei") && v.contains("router") => "Network Equipment".into(),
+        _ if v.contains("aruba")                          => "Network Equipment".into(),
+        _ if v.contains("juniper")                        => "Network Equipment".into(),
+        _ if v.contains("ruijie")                         => "Network Equipment".into(),
+        _ if v.contains("meraki")                         => "Network Equipment".into(),
+        _ if v.contains("zyxel")                          => "Router/AP".into(),
+
+        // Printer
         _ if v.contains("canon")
-            || v.contains("hp inc")
             || v.contains("epson")
-            || v.contains("brother")                      => "Printer".into(),
-        _ if v.contains("google")                         => "Phone/Chromecast".into(),
+            || v.contains("brother")
+            || v.contains("hp") && v.contains("print")
+            || v.contains("kyocera")
+            || v.contains("xerox")
+            || v.contains("ricoh")
+            || v.contains("samsung") && v.contains("print") => "Printer".into(),
+
+        // IoT / Smart Home / SBC
+        _ if v.contains("raspberry")                      => "IoT/SBC".into(),
         _ if v.contains("amazon")                         => "IoT/Alexa".into(),
-        _ if v.contains("xiaomi")                         => "Phone/IoT".into(),
-        _ if v.contains("huawei")                         => "Phone/Network Equipment".into(),
+        _ if v.contains("google") && v.contains("nest")   => "IoT/Home".into(),
+        _ if v.contains("xiaomi") && v.contains("router")  => "Router/AP".into(),
+        _ if v.contains("philips") && v.contains("light")  => "IoT/Lighting".into(),
+        _ if v.contains("hue")                            => "IoT/Lighting".into(),
+        _ if v.contains("lutron")                         => "IoT/Lighting".into(),
+        _ if v.contains("ecobee")                         => "IoT/Thermostat".into(),
+        _ if v.contains("nest")                           => "IoT/Home".into(),
+        _ if v.contains("ring")                           => "IoT/Camera".into(),
+        _ if v.contains("arlo")                           => "IoT/Camera".into(),
+        _ if v.contains("wyze")                           => "IoT/Camera".into(),
+        _ if v.contains("arlo")                           => "IoT/Camera".into(),
+        _ if v.contains("sonos")                          => "IoT/Speaker".into(),
+        _ if v.contains("roku")                           => "IoT/Streamer".into(),
+
+        // Gaming / Entertainment
+        _ if v.contains("sony interactive")
+            || v.contains("playstation")                  => "Gaming Console".into(),
+        _ if v.contains("nintendo")                       => "Gaming Console".into(),
+        _ if v.contains("xbox")                           => "Gaming Console".into(),
+        _ if v.contains("microsoft") && v.contains("xbox") => "Gaming Console".into(),
+        _ if v.contains("lg electronics")
+            && (v.contains("tv") || v.contains("display")) => "Smart TV".into(),
+        _ if v.contains("samsung") && v.contains("tv")    => "Smart TV".into(),
+        _ if v.contains("vizio")                          => "Smart TV".into(),
+        _ if v.contains("hisense")                        => "Smart TV".into(),
+        _ if v.contains("tcl")                            => "Smart TV".into(),
+
         _                                                 => "Unknown".into(),
     }
 }
@@ -929,5 +992,113 @@ pub async fn get_live_network_usage() -> Result<Vec<NetworkInterfaceStats>, Stri
     }
 
     Ok(results)
+    }).await.map_err(|e| format!("join_error:{e}"))?
+}
+
+// ── Nmap Scanning ────────────────────────────────────────────────────────────
+
+/// Parse one line of greppable nmap output (`-oG -`).
+/// Format: Host: 192.168.1.1 (hostname)   Ports: 22/open/tcp/ssh/OpenSSH 8.9p1/
+fn parse_nmap_greppable(output: &str, scan_type: &str) -> Vec<NmapResult> {
+    let mut results = Vec::new();
+    for line in output.lines() {
+        if !line.starts_with("Host:") {
+            continue;
+        }
+        // Extract IP and hostname
+        let rest = line.strip_prefix("Host: ").unwrap_or("");
+        let (ip_host, ports_part) = match rest.split_once("  Ports: ") {
+            Some(p) => p,
+            None => continue,
+        };
+        let ip = ip_host.split('(').next().unwrap_or("").trim().to_string();
+        let hostname = if ip_host.contains('(') {
+            ip_host.split('(').nth(1).and_then(|s| s.strip_suffix(')')).unwrap_or("").to_string()
+        } else {
+            String::new()
+        };
+        if ip.is_empty() {
+            continue;
+        }
+        let mut ports = Vec::new();
+        for port_entry in ports_part.split(", ") {
+            let port_entry = port_entry.trim();
+            if port_entry.is_empty() {
+                continue;
+            }
+            // Format: 22/open/tcp/ssh/OpenSSH 8.9p1/
+            let segments: Vec<&str> = port_entry.split('/').collect();
+            if segments.len() >= 4 {
+                let port_num = segments[0].parse::<u16>().unwrap_or(0);
+                let state = segments[1].to_string();
+                let protocol = segments[2].to_string();
+                let service = if segments.len() > 3 && !segments[3].is_empty() {
+                    Some(segments[3].to_string())
+                } else {
+                    None
+                };
+                let (product, version) = if segments.len() > 4 && !segments[4].is_empty() {
+                    let raw = segments[4].to_string();
+                    // Try to split product + version (e.g. "OpenSSH 8.9p1")
+                    let parts: Vec<&str> = raw.splitn(2, |c: char| c.is_ascii_digit()).collect();
+                    if parts.len() > 1 && !parts[0].is_empty() {
+                        (Some(parts[0].trim().to_string()), Some(raw.clone()))
+                    } else {
+                        (None, Some(raw))
+                    }
+                } else {
+                    (None, None)
+                };
+                ports.push(NmapPort {
+                    port: port_num,
+                    protocol,
+                    state,
+                    service,
+                    product,
+                    version,
+                });
+            }
+        }
+        results.push(NmapResult {
+            ip,
+            hostname,
+            ports,
+            scan_type: scan_type.to_string(),
+        });
+    }
+    results
+}
+
+/// Run `nmap -sV <ip>` to detect running services and their versions.
+#[tauri::command]
+pub async fn nmap_scan_services(ip: String) -> Result<Vec<NmapResult>, String> {
+    tokio::task::spawn_blocking(move || {
+        let out = Command::new("nmap")
+            .args(["-sV", "--max-retries", "2", "--host-timeout", "60s", "-oG", "-", &ip])
+            .output()
+            .map_err(|e| format!("tool_unavailable:nmap ({})", e))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("nmap_error:{}", stderr));
+        }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        Ok(parse_nmap_greppable(&stdout, "service"))
+    }).await.map_err(|e| format!("join_error:{e}"))?
+}
+
+/// Run `nmap -p- <ip>` to scan all 65535 ports (or `nmap <ip>` for top ports).
+#[tauri::command]
+pub async fn nmap_scan_ports(ip: String) -> Result<Vec<NmapResult>, String> {
+    tokio::task::spawn_blocking(move || {
+        let out = Command::new("nmap")
+            .args(["--max-retries", "2", "--host-timeout", "120s", "-oG", "-", &ip])
+            .output()
+            .map_err(|e| format!("tool_unavailable:nmap ({})", e))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("nmap_error:{}", stderr));
+        }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        Ok(parse_nmap_greppable(&stdout, "port"))
     }).await.map_err(|e| format!("join_error:{e}"))?
 }

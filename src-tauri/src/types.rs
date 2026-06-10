@@ -308,6 +308,28 @@ pub struct NetworkInterfaceStats {
     pub bytes_received_per_sec: u64,
 }
 
+// ── Nmap ─────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NmapPort {
+    pub port: u16,
+    pub protocol: String,
+    pub state: String,
+    pub service: Option<String>,
+    pub product: Option<String>,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NmapResult {
+    pub ip: String,
+    pub hostname: String,
+    pub ports: Vec<NmapPort>,
+    pub scan_type: String,
+}
+
 // ── WireGuard ────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

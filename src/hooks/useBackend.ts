@@ -19,6 +19,7 @@ import type {
   ServiceInfo,
   ProcessInfo,
   VpnProfile,
+  NmapResult,
   WireguardKeyPair,
   WireguardConfigInput,
   WireguardTelemetry,
@@ -142,6 +143,13 @@ export const setKillSwitch = (enable: boolean) =>
 
 export const setVpnAutoconnect = (name: string, enable: boolean) =>
   invoke<void>('set_vpn_autoconnect', { name, enable });
+
+// Nmap
+export const nmapScanServices = (ip: string) =>
+  invoke<NmapResult[]>('nmap_scan_services', { ip });
+
+export const nmapScanPorts = (ip: string) =>
+  invoke<NmapResult[]>('nmap_scan_ports', { ip });
 
 // WireGuard
 export const generateWireguardKeys = () =>

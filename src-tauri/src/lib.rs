@@ -61,6 +61,8 @@ pub fn run() {
             network::get_network_usage,
             network::get_live_network_usage,
             network::reset_network_usage,
+            network::nmap_scan_services,
+            network::nmap_scan_ports,
             // File security
             file_security::start_file_scan,
             file_security::get_quarantine_list,

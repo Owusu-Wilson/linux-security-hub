@@ -224,6 +224,24 @@ export interface NetworkInterfaceStats {
   bytesReceivedPerSec: number;
 }
 
+// ── Nmap ─────────────────────────────────────────────────────────────────────
+
+export interface NmapPort {
+  port: number;
+  protocol: string;
+  state: string;
+  service?: string;
+  product?: string;
+  version?: string;
+}
+
+export interface NmapResult {
+  ip: string;
+  hostname: string;
+  ports: NmapPort[];
+  scanType: string;
+}
+
 // ── WireGuard ────────────────────────────────────────────────────────────────
 
 export interface WireguardKeyPair {
