@@ -307,3 +307,33 @@ pub struct NetworkInterfaceStats {
     pub bytes_sent_per_sec: u64,
     pub bytes_received_per_sec: u64,
 }
+
+// ── WireGuard ────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireguardKeyPair {
+    pub private_key: String,
+    pub public_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireguardConfigInput {
+    pub private_key: String,
+    pub local_ip_address: String,
+    pub dns_server: Option<String>,
+    pub peer_public_key: String,
+    pub peer_endpoint: String,
+    pub allowed_ips: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireguardTelemetry {
+    pub interface_name: String,
+    pub endpoint_ip: Option<String>,
+    pub latest_handshake: Option<String>,
+    pub bytes_received: u64,
+    pub bytes_sent: u64,
+}

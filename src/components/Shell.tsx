@@ -63,7 +63,7 @@ const Shell = () => {
       <div className="flex flex-1 overflow-hidden">
         <Sidebar />
         <div className="flex-1 flex flex-col overflow-hidden relative bg-[#181d28]">
-          <div className={`flex-1 overflow-auto relative ${isDashboard ? '' : 'p-6'}`}>
+          <div className={`flex-1 overflow-auto relative ${isDashboard ? 'p-5' : 'p-7'}`}>
             <Outlet />
           </div>
           <StatusBar

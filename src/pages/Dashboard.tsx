@@ -49,7 +49,7 @@ const Dashboard = () => {
   const isProtected = score >= 50;
 
   return (
-    <div className="dashboard-page">
+    <div className="dashboard-page" style={{ padding: '24px' }}>
       {/* ── Hero Banner (Avast-style status panel) ── */}
       <div className={`dashboard-hero ${isProtected ? 'dashboard-hero--safe' : 'dashboard-hero--danger'}`}>
         <div className="dashboard-hero-glow" />

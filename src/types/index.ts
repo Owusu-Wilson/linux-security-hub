@@ -223,3 +223,27 @@ export interface NetworkInterfaceStats {
   bytesSentPerSec: number;
   bytesReceivedPerSec: number;
 }
+
+// ── WireGuard ────────────────────────────────────────────────────────────────
+
+export interface WireguardKeyPair {
+  privateKey: string;
+  publicKey: string;
+}
+
+export interface WireguardConfigInput {
+  privateKey: string;
+  localIpAddress: string;
+  dnsServer?: string;
+  peerPublicKey: string;
+  peerEndpoint: string;
+  allowedIps?: string;
+}
+
+export interface WireguardTelemetry {
+  interfaceName: string;
+  endpointIp?: string;
+  latestHandshake?: string;
+  bytesReceived: number;
+  bytesSent: number;
+}

@@ -76,12 +76,18 @@ pub fn run() {
             services::get_services,
             services::set_service_startup,
             services::get_processes,
-            // VPN
+            // VPN — NetworkManager
             vpn::get_vpn_profiles,
             vpn::connect_vpn,
             vpn::disconnect_vpn,
             vpn::set_kill_switch,
             vpn::set_vpn_autoconnect,
+            // VPN — WireGuard native
+            vpn::generate_wireguard_keys,
+            vpn::write_wireguard_config,
+            vpn::wireguard_up,
+            vpn::wireguard_down,
+            vpn::get_wireguard_telemetry,
             // Alerts
             alerts::get_alerts,
             alerts::acknowledge_alert,

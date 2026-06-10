@@ -1,7 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import {
   ShieldCheck,
-  Fingerprint,
   Activity,
   Network,
   Users,
@@ -12,7 +11,6 @@ import {
 const NAV_ITEMS = [
   { path: '/',         label: 'Status',      icon: ShieldCheck, hasCheck: true },
   { path: '/network',  label: 'Network',     icon: Network, badge: 'NEW' },
-  { path: '/files',    label: 'Files',       icon: Fingerprint },
   { path: '/users',    label: 'Users',       icon: Users },
   { path: '/services', label: 'Services',    icon: Activity },
   { path: '/vpn',      label: 'VPN',         icon: Lock },
@@ -56,23 +54,7 @@ const Sidebar = () => {
         </NavLink>
       ))}
 
-      <div className="mt-auto w-full px-3 flex flex-col gap-4">
-        <NavLink
-            to="/logs"
-            className="flex flex-col items-center justify-center w-full h-[80px] rounded-xl hover:bg-[#202736] text-[#8a95a5] hover:text-white transition-colors"
-        >
-             <div className="flex flex-wrap w-[18px] h-[18px] gap-[2px] mb-1.5">
-                 {[...Array(9)].map((_, i) => (
-                    <div key={i} className="w-[4px] h-[4px] border border-current"></div>
-                 ))}
-             </div>
-             <span className="text-[13px] font-medium tracking-wide">More apps</span>
-        </NavLink>
-        <button className="w-fit self-center  bg-[#00a355] hover:bg-[#00c566] text-white text-[12px] font-bold tracking-wider px-3 rounded shadow-lg transition-colors">
-          GO PREMIUM
-        </button>
 
-      </div>
     </nav>
   );
 };

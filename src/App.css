@@ -437,9 +437,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: 22px;
-  padding: 4px 0;
-  width: 100%;
-  min-height: 100%;
 }
 
 .dashboard-hero {
@@ -864,7 +861,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: 24px;
-  padding: 8px 0;
 }
 
 .net-header {
@@ -909,6 +905,306 @@ body {
 
 @keyframes spin {
   to { transform: rotate(360deg); }
+}
+
+/* Tabs */
+.net-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.net-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.net-tab:hover {
+  background: var(--color-hover);
+  color: var(--color-primary);
+}
+
+.net-tab--active {
+  background: var(--color-info-bg);
+  border-color: var(--color-info);
+  color: var(--color-info-light);
+}
+
+.net-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.net-tab-content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Connection info card */
+.net-conn-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+}
+
+.net-conn-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--color-safe-bg);
+  flex-shrink: 0;
+}
+
+.net-conn-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+
+.net-conn-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.net-conn-meta {
+  font-size: 12px;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+}
+
+.net-conn-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-safe);
+  background: var(--color-safe-bg);
+  padding: 3px 10px;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+
+/* DNS Panel */
+.net-dns-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.net-dns-mode {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.net-dns-mode--dnsmasq {
+  background: var(--color-safe-bg);
+  color: var(--color-safe);
+}
+
+.net-dns-mode--hosts {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.net-dns-onboarding {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  background: var(--color-info-bg);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.net-dns-onboarding-icon {
+  display: flex;
+  align-items: center;
+  color: var(--color-info-light);
+  flex-shrink: 0;
+}
+
+.net-dns-onboarding-body {
+  flex: 1;
+}
+
+.net-dns-onboarding-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-primary);
+  margin: 0 0 4px;
+}
+
+.net-dns-onboarding-text {
+  font-size: 12px;
+  color: var(--color-secondary);
+  margin: 0;
+}
+
+.net-dns-categories {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.net-dns-cat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.net-dns-cat-card--active {
+  border-color: var(--color-safe);
+}
+
+.net-dns-cat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.net-dns-cat-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.net-dns-cat-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-muted);
+  background: var(--color-surface);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.net-dns-cat-desc {
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+.net-dns-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: wrap;
+}
+
+.net-dns-import {
+  flex-shrink: 0;
+}
+
+.net-select {
+  padding: 7px 12px;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-primary);
+  font-size: 13px;
+  outline: none;
+  cursor: pointer;
+}
+
+.net-btn-secondary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.net-btn-secondary:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-primary);
+}
+
+.net-btn-secondary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.net-dns-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--color-surface-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.net-dns-filter-icon {
+  color: var(--color-muted);
+  flex-shrink: 0;
+}
+
+.net-dns-filter-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.net-dns-filter-tab {
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.net-dns-filter-tab:hover {
+  background: var(--color-hover);
+  color: var(--color-secondary);
+}
+
+.net-dns-filter-tab--active {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-primary);
+}
+
+.net-row-disabled td {
+  opacity: 0.4;
 }
 
 .net-section {

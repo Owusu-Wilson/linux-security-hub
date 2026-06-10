@@ -19,6 +19,9 @@ import type {
   ServiceInfo,
   ProcessInfo,
   VpnProfile,
+  WireguardKeyPair,
+  WireguardConfigInput,
+  WireguardTelemetry,
   Alert,
   LogRecord,
   LogFilters,
@@ -139,6 +142,22 @@ export const setKillSwitch = (enable: boolean) =>
 
 export const setVpnAutoconnect = (name: string, enable: boolean) =>
   invoke<void>('set_vpn_autoconnect', { name, enable });
+
+// WireGuard
+export const generateWireguardKeys = () =>
+  invoke<WireguardKeyPair>('generate_wireguard_keys');
+
+export const writeWireguardConfig = (config: WireguardConfigInput) =>
+  invoke<void>('write_wireguard_config', { config });
+
+export const wireguardUp = (name?: string) =>
+  invoke<void>('wireguard_up', { name });
+
+export const wireguardDown = (name?: string) =>
+  invoke<void>('wireguard_down', { name });
+
+export const getWireguardTelemetry = (name?: string) =>
+  invoke<WireguardTelemetry[]>('get_wireguard_telemetry', { name });
 
 // Alerts
 export const getAlerts = (page: number) =>
