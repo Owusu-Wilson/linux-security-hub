@@ -9,6 +9,7 @@ import VpnManagement from './pages/VpnManagement';
 import AlertsPage from './pages/AlertsPage';
 import LogsPage from './pages/LogsPage';
 import ConnectionMonitor from './pages/ConnectionMonitor';
+import Onboarding from './pages/Onboarding';
 import './App.css';
 
 function App() {
@@ -25,6 +26,7 @@ function App() {
           <Route path="/alerts" element={<AlertsPage />} />
           <Route path="/logs" element={<LogsPage />} />
           <Route path="/connections" element={<ConnectionMonitor />} />
+          <Route path="/onboarding" element={<Onboarding />} />
         </Route>
       </Routes>
     </BrowserRouter>

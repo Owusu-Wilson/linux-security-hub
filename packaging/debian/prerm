@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+# Stop only for removal/deconfiguration. Upgrades leave the old process running
+# until postinst restarts it, avoiding an inaccessible service window.
+if [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
+    if [ -d /run/systemd/system ]; then
+        if command -v deb-systemd-invoke >/dev/null 2>&1; then
+            deb-systemd-invoke stop linux-security-hub.service >/dev/null 2>&1 || true
+        else
+            systemctl --system stop linux-security-hub.service >/dev/null 2>&1 || true
+        fi
+    fi
+fi
+
+exit 0

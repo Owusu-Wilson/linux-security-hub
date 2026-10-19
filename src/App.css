@@ -739,6 +739,11 @@ body {
   box-shadow: 0 0 6px rgba(239, 68, 68, 0.5);
 }
 
+.dashboard-status-dot--unknown {
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
+}
+
 .dashboard-status-label {
   font-size: 13px;
   color: var(--color-secondary);
@@ -755,6 +760,10 @@ body {
 
 .dashboard-status-value--bad {
   color: #ef4444;
+}
+
+.dashboard-status-value--unknown {
+  color: #f59e0b;
 }
 
 /* Section title */

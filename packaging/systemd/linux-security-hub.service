@@ -1,0 +1,41 @@
+[Unit]
+Description=Linux Security Hub privileged helper
+Documentation=file:/usr/share/doc/linux-security-hub/privileged-service.md
+After=local-fs.target network.target
+ConditionPathExists=/usr/libexec/linux-security-hubd
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/linux-security-hubd
+User=root
+Group=root
+Restart=on-failure
+RestartSec=2s
+
+# The daemon must create the socket in a root-owned directory that ordinary
+# users can traverse. The socket itself is mode 0666 and authenticates every
+# request with SO_PEERCRED plus the root-owned access policy.
+RuntimeDirectory=linux-security-hub
+RuntimeDirectoryMode=0755
+StateDirectory=linux-security-hub
+StateDirectoryMode=0700
+UMask=0077
+
+# The daemon writes /etc/hosts, /etc/wireguard, /etc/linux-security-hub and
+# /var/lib/linux-security-hub, and runs ufw, nmcli, systemctl and wg. It
+# therefore needs the full filesystem view and normal root capabilities.
+# Only hardening that does not block those verified paths is enabled here.
+# Kernel-module and kernel-tunable protection are deliberately omitted: ufw
+# may load netfilter modules and adjust /proc/sys networking settings.
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

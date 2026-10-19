@@ -26,11 +26,17 @@ import type {
   Alert,
   LogRecord,
   LogFilters,
+  DependencyInfo,
+  BackendReadiness,
 } from '../types';
 
 // Dashboard
 export const getDashboardStatus = () =>
   invoke<DashboardStatus>('get_dashboard_status');
+
+// Privileged backend readiness
+export const getBackendReadiness = () =>
+  invoke<BackendReadiness>('get_backend_readiness');
 
 // System Info
 export const getSystemInfo = () =>
@@ -176,6 +182,13 @@ export const getAlerts = (page: number) =>
 
 export const acknowledgeAlert = (id: string) =>
   invoke<void>('acknowledge_alert', { id });
+
+// Onboarding
+export const checkDependencies = () =>
+  invoke<DependencyInfo[]>('check_dependencies');
+
+export const getDependencyInstallGuidance = () =>
+  invoke<string>('get_dependency_install_guidance');
 
 // Logs
 export const getLogs = (page: number, filters?: LogFilters) =>

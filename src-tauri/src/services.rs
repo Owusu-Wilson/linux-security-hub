@@ -1,125 +1,47 @@
 use std::fs;
-use std::process::Command;
 
+use crate::privileged_client;
 use crate::types::{ProcessInfo, ServiceInfo};
 
 // ---------------------------------------------------------------------------
-// systemctl parsers
+// Service control (daemon allowlist only)
 // ---------------------------------------------------------------------------
 
-/// Parse a single line from `systemctl list-units --type=service --all --plain --no-legend`.
-/// Format: UNIT LOAD ACTIVE SUB DESCRIPTION
-pub fn parse_service_unit_line(line: &str) -> Option<(String, String, String, String, String)> {
-    // Split on whitespace, description may contain spaces
-    let mut parts = line.split_whitespace();
-    let unit = parts.next()?.to_string();
-    let load = parts.next()?.to_string();
-    let active = parts.next()?.to_string();
-    let sub = parts.next()?.to_string();
-    let description = parts.collect::<Vec<_>>().join(" ");
-    Some((unit, load, active, sub, description))
-}
-
-/// Build a HashSet of enabled service unit names from `systemctl list-unit-files`.
-fn get_enabled_services() -> std::collections::HashSet<String> {
-    let output = Command::new("systemctl")
-        .args(["list-unit-files", "--type=service", "--state=enabled", "--no-legend", "--no-pager"])
-        .output();
-
-    match output {
-        Ok(o) if o.status.success() => {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .filter_map(|line| {
-                    let unit = line.split_whitespace().next()?;
-                    Some(unit.to_string())
-                })
-                .collect()
-        }
-        _ => std::collections::HashSet::new(),
-    }
-}
-
 /// Return all systemd services with their current state and startup status.
-/// Deduplicates by unit name — `list-units` can emit the same unit more than
-/// once (e.g. loaded instance + template stub).
+/// The privileged helper reads systemd so process and unit visibility is
+/// complete; callers only reach this data after authorization.
 #[tauri::command]
 pub async fn get_services() -> Result<Vec<ServiceInfo>, String> {
-    tokio::task::spawn_blocking(|| {
-        let output = Command::new("systemctl")
-            .args([
-                "list-units",
-                "--type=service",
-                "--all",
-                "--plain",
-                "--no-legend",
-                "--no-pager",
-            ])
-            .output()
-            .map_err(|e| format!("io_error:{e}"))?;
-
-        if !output.status.success() {
-            return Err("tool_unavailable:systemctl".to_string());
-        }
-
-        let enabled = get_enabled_services();
-
-        let text = String::from_utf8_lossy(&output.stdout);
-        let mut seen = std::collections::HashSet::new();
-        let mut services: Vec<ServiceInfo> = Vec::new();
-
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            if let Some((unit, load, active, sub, description)) = parse_service_unit_line(line) {
-                // Skip bare template units (e.g. "getty@.service")
-                if unit.ends_with("@.service") {
-                    continue;
-                }
-                // Deduplicate by full unit name
-                if !seen.insert(unit.clone()) {
-                    continue;
-                }
-                // Strip the .service suffix for the display name
-                let name = unit
-                    .strip_suffix(".service")
-                    .unwrap_or(&unit)
-                    .to_string();
-                let enabled = enabled.contains(&unit);
-                services.push(ServiceInfo {
-                    name,
-                    description,
-                    load_state: load,
-                    active_state: active,
-                    sub_state: sub,
-                    enabled_at_startup: enabled,
-                });
-            }
-        }
-
-        Ok(services)
-    }).await.map_err(|e| format!("join_error:{e}"))?
+    let services = privileged_client::services()
+        .await
+        .map_err(|e| e.wire())?;
+    Ok(services
+        .into_iter()
+        .map(|service| ServiceInfo {
+            name: service.name,
+            description: service.description,
+            load_state: service.load_state,
+            active_state: service.active_state,
+            sub_state: service.sub_state,
+            enabled_at_startup: service.enabled_at_startup,
+        })
+        .collect())
 }
 
-/// Enable or disable a service at startup via `systemctl enable/disable`.
-/// Returns `Err("permission_denied")` if the command fails (typically needs sudo).
+/// Enable or disable a service at startup. The daemon rejects any unit that is
+/// not on the root-owned administrator allowlist.
 #[tauri::command]
 pub async fn set_service_startup(name: String, enable: bool) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-    let action = if enable { "enable" } else { "disable" };
-    let status = Command::new("systemctl")
-        .args([action, &name])
-        .status()
-        .map_err(|e| format!("io_error:{e}"))?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err("permission_denied".to_string())
+    let observed = privileged_client::set_service_startup(name.clone(), enable)
+        .await
+        .map_err(|e| e.wire())?;
+    if observed != enable {
+        return Err(format!(
+            "operation_failed:systemctl reported success but {name} is still {}",
+            if observed { "enabled" } else { "disabled" }
+        ));
     }
-    }).await.map_err(|e| format!("join_error:{e}"))?
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

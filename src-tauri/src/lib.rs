@@ -5,6 +5,8 @@ pub mod db;
 pub mod file_security;
 pub mod logs;
 pub mod network;
+pub mod onboarding;
+pub mod privileged_client;
 pub mod services;
 pub mod types;
 pub mod users;
@@ -157,6 +159,11 @@ pub fn run() {
             // Alerts
             alerts::get_alerts,
             alerts::acknowledge_alert,
+            // Backend readiness
+            privileged_client::get_backend_readiness,
+            // Onboarding
+            onboarding::check_dependencies,
+            onboarding::get_dependency_install_guidance,
             // Logs
             logs::get_logs,
             logs::export_logs,

@@ -13,6 +13,7 @@ import {
   getWireguardTelemetry,
 } from '../hooks/useBackend';
 import type { VpnProfile, WireguardKeyPair, WireguardTelemetry, WireguardConfigInput } from '../types';
+import { usePrivilegedAvailable } from '../hooks/usePrivilegedAvailable';
 
 type Tab = 'nmcli' | 'wireguard';
 
@@ -42,9 +43,11 @@ const VpnManagement = () => {
 // ── Nmcli VPN Profiles Panel (existing functionality) ────────────────────────
 
 const NmcliPanel = () => {
+  const privilegedAvailable = usePrivilegedAvailable();
   const [profiles, setProfiles] = useState<VpnProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [killSwitch, setKillSwitchState] = useState(false);
@@ -79,11 +82,12 @@ const NmcliPanel = () => {
   const handleConnect = async () => {
     if (!selected) return;
     setActionLoading(true);
+    setActionError(null);
     try {
       const updated = await connectVpn(selected);
       setProfiles((prev) => prev.map((p) => p.name === updated.name ? updated : p));
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     } finally {
       setActionLoading(false);
     }
@@ -92,31 +96,34 @@ const NmcliPanel = () => {
   const handleDisconnect = async () => {
     if (!selected) return;
     setActionLoading(true);
+    setActionError(null);
     try {
       const updated = await disconnectVpn(selected);
       setProfiles((prev) => prev.map((p) => p.name === updated.name ? updated : p));
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     } finally {
       setActionLoading(false);
     }
   };
 
   const handleKillSwitch = async (enable: boolean) => {
+    setActionError(null);
     try {
       await setKillSwitch(enable);
       setKillSwitchState(enable);
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     }
   };
 
   const handleAutoconnect = async (name: string, enable: boolean) => {
+    setActionError(null);
     try {
       await setVpnAutoconnect(name, enable);
       setProfiles((prev) => prev.map((p) => p.name === name ? { ...p, autoConnect: enable } : p));
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -129,6 +136,11 @@ const NmcliPanel = () => {
       {error && (
         <div style={{ padding: '10px 14px', background: '#3b1f1f', border: '1px solid #ef4444', borderRadius: '6px', color: '#ef4444', fontSize: '13px', marginBottom: '16px' }}>
           {error}
+        </div>
+      )}
+      {actionError && (
+        <div role="alert" style={{ padding: '10px 14px', background: '#3b1f1f', border: '1px solid #ef4444', borderRadius: '6px', color: '#ef4444', fontSize: '13px', marginBottom: '16px' }}>
+          VPN action failed: {actionError}
         </div>
       )}
 
@@ -174,7 +186,7 @@ const NmcliPanel = () => {
                   <div style={{ fontSize: '13px', fontWeight: 500 }}>Kill Switch</div>
                   <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>Block traffic if VPN drops</div>
                 </div>
-                <Toggle enabled={killSwitch} onChange={() => handleKillSwitch(!killSwitch)} />
+                <Toggle enabled={killSwitch} disabled={!privilegedAvailable} onChange={() => handleKillSwitch(!killSwitch)} />
               </div>
             </div>
           </div>
@@ -191,11 +203,11 @@ const NmcliPanel = () => {
 
                   <div style={{ marginTop: '24px' }}>
                     {isConnected ? (
-                      <button onClick={handleDisconnect} disabled={actionLoading} style={btnStyle('#ef4444', actionLoading)}>
+                      <button onClick={handleDisconnect} disabled={actionLoading || !privilegedAvailable} style={btnStyle('#ef4444', actionLoading || !privilegedAvailable)}>
                         {actionLoading ? 'Disconnecting…' : 'Disconnect'}
                       </button>
                     ) : (
-                      <button onClick={handleConnect} disabled={actionLoading || isConnecting} style={btnStyle('#22c55e', actionLoading || isConnecting)}>
+                      <button onClick={handleConnect} disabled={actionLoading || isConnecting || !privilegedAvailable} style={btnStyle('#22c55e', actionLoading || isConnecting || !privilegedAvailable)}>
                         {isConnecting ? 'Connecting…' : actionLoading ? 'Connecting…' : 'Connect'}
                       </button>
                     )}
@@ -207,11 +219,12 @@ const NmcliPanel = () => {
                   <div>
                     <div style={{ fontSize: '13px', fontWeight: 500 }}>Auto-connect on startup</div>
                     <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                      Creates a systemd user service unit
+                      Stores the autoconnect preference in NetworkManager
                     </div>
                   </div>
                   <Toggle
                     enabled={selectedProfile.autoConnect}
+                    disabled={!privilegedAvailable}
                     onChange={() => handleAutoconnect(selectedProfile.name, !selectedProfile.autoConnect)}
                   />
                 </div>
@@ -238,6 +251,7 @@ const INITIAL_FORM: WireguardConfigInput = {
 };
 
 const WireguardPanel = () => {
+  const privilegedAvailable = usePrivilegedAvailable();
   const [form, setForm] = useState<WireguardConfigInput>({ ...INITIAL_FORM });
   const [keys, setKeys] = useState<WireguardKeyPair | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -288,7 +302,7 @@ const WireguardPanel = () => {
     setStatusMsg(null);
     try {
       await writeWireguardConfig(form);
-      setStatusMsg('Config written to /etc/wireguard/wg0.conf');
+      setStatusMsg('Config written by the privileged service to /etc/wireguard/wg0.conf');
       await wireguardUp('wg0');
       setStatusMsg('WireGuard interface wg0 is up');
       await pollTelemetry();
@@ -338,7 +352,7 @@ const WireguardPanel = () => {
                 placeholder="Enter or generate a private key"
                 style={inputStyle}
               />
-              <button onClick={handleGenerateKeys} disabled={generating} style={secBtnStyle(generating)}>
+              <button onClick={handleGenerateKeys} disabled={generating || !privilegedAvailable} style={secBtnStyle(generating || !privilegedAvailable)}>
                 {generating ? '…' : 'Generate'}
               </button>
             </div>
@@ -418,11 +432,11 @@ const WireguardPanel = () => {
 
           <div style={{ display: 'flex', gap: '8px' }}>
             {connected ? (
-              <button onClick={handleDisconnect} disabled={actionLoading} style={btnStyle('#ef4444', actionLoading)}>
+              <button onClick={handleDisconnect} disabled={actionLoading || !privilegedAvailable} style={btnStyle('#ef4444', actionLoading || !privilegedAvailable)}>
                 {actionLoading ? 'Disconnecting…' : 'Disconnect'}
               </button>
             ) : (
-              <button onClick={handleSaveConnect} disabled={saving} style={btnStyle('#6366f1', saving)}>
+              <button onClick={handleSaveConnect} disabled={saving || !privilegedAvailable} style={btnStyle('#6366f1', saving || !privilegedAvailable)}>
                 {saving ? 'Saving & Connecting…' : 'Save & Connect'}
               </button>
             )}
@@ -499,13 +513,16 @@ const ConnectionIndicator = ({ state }: { state: string }) => {
   );
 };
 
-const Toggle = ({ enabled, onChange }: { enabled: boolean; onChange: () => void }) => (
+const Toggle = ({ enabled, disabled = false, onChange }: { enabled: boolean; disabled?: boolean; onChange: () => void }) => (
   <button
     onClick={onChange}
+    disabled={disabled}
+    title={disabled ? 'The privileged service is unavailable' : undefined}
     style={{
       width: '36px', height: '20px', borderRadius: '10px',
       background: enabled ? '#6366f1' : '#374151',
-      border: 'none', cursor: 'pointer', position: 'relative', transition: 'background 0.2s',
+      border: 'none', cursor: disabled ? 'not-allowed' : 'pointer', position: 'relative', transition: 'background 0.2s',
+      opacity: disabled ? 0.5 : 1,
     }}
   >
     <span style={{

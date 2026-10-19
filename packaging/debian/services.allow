@@ -1,0 +1,13 @@
+# Services that Linux Security Hub may enable or disable at startup.
+#
+# One systemd unit name per line. Empty or comment-only means deny all, which
+# is the packaged default: a generic package installation never guesses which
+# services an administrator wants to expose. Add entries deliberately, for
+# example:
+#
+#   ssh.service
+#   cups.service
+#   docker.service
+#
+# Paths, globs, instance specifiers and option-like names are rejected by the
+# daemon. Keep this file owned by root and not writable by group or others.

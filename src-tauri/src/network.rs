@@ -8,9 +8,6 @@ use std::fs;
 use std::process::Command;
 use tauri::{AppHandle, Manager};
 
-const LSC_MARKER: &str = "# lsc-managed";
-const HOSTS_PATH: &str = "/etc/hosts";
-
 // ── Device Type Classification ───────────────────────────────────────────────
 
 fn classify_by_vendor(vendor: &str) -> String {
@@ -246,131 +243,38 @@ pub async fn get_network_devices() -> Result<Vec<NetworkDevice>, String> {
 
 // ── Active Connections ───────────────────────────────────────────────────────
 
-/// Parse `ss -tunap` output.
-/// Columns: Netid  State  Recv-Q  Send-Q  Local  Peer  [Process]
-pub fn parse_ss_tunap_output(output: &str) -> Vec<ActiveConnection> {
-    let mut connections = Vec::new();
-
-    for line in output.lines() {
-        let line = line.trim();
-        if line.starts_with("Netid") || line.is_empty() {
-            continue;
-        }
-
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        // Need at least: Netid State Recv-Q Send-Q Local Peer
-        if parts.len() < 6 {
-            continue;
-        }
-
-        let protocol       = parts[0].to_string();
-        let state          = parts[1].to_string();
-        let local_address  = parts[4].to_string();
-        let remote_address = parts[5].to_string();
-        let process_name   = extract_process_name(line);
-
-        connections.push(ActiveConnection {
-            protocol,
-            local_address,
-            remote_address,
-            state,
-            process_name,
-        });
-    }
-
-    connections
-}
-
-fn extract_process_name(line: &str) -> String {
-    // Pattern: users:(("process_name",pid=...,fd=...))
-    if let Some(pos) = line.find("users:((\"") {
-        let after = &line[pos + 9..];
-        if let Some(end) = after.find('"') {
-            return after[..end].to_string();
-        }
-    }
-
-    // Some versions omit the quotes: users:((name,pid=...))
-    if let Some(pos) = line.find("users:((") {
-        let after = &line[pos + 8..];
-        if let Some(end) = after.find(',') {
-            return after[..end].trim_matches('"').to_string();
-        }
-    }
-
-    String::new()
-}
-
 #[tauri::command]
 pub async fn get_active_connections() -> Result<Vec<ActiveConnection>, String> {
-    tokio::task::spawn_blocking(|| {
-    let out = Command::new("ss")
-        .args(["-tunap"])
-        .output()
-        .map_err(|e| format!("io_error:ss: {}", e))?;
-
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    Ok(parse_ss_tunap_output(&stdout))
-    }).await.map_err(|e| format!("join_error:{e}"))?
+    let rows = crate::privileged_client::active_connections()
+        .await
+        .map_err(|e| e.wire())?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ActiveConnection {
+            protocol: row.protocol,
+            local_address: row.local_address,
+            remote_address: row.remote_address,
+            state: row.state,
+            process_name: row.process_name,
+        })
+        .collect())
 }
 
 // ── Open Ports ───────────────────────────────────────────────────────────────
 
-/// Parse `ss -tlnp` output.
-/// Columns: State  Recv-Q  Send-Q  Local  Peer  [Process]
-pub fn parse_ss_tlnp_output(output: &str) -> Vec<OpenPort> {
-    let mut ports = Vec::new();
-
-    for line in output.lines() {
-        let line = line.trim();
-        if line.starts_with("State") || line.starts_with("Netid") || line.is_empty() {
-            continue;
-        }
-
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 4 {
-            continue;
-        }
-
-        let local_address = parts[3];
-        let port_num = extract_port(local_address);
-        if port_num == 0 {
-            continue;
-        }
-
-        let process_name = extract_process_name(line);
-
-        ports.push(OpenPort {
-            port: port_num,
-            protocol: "tcp".to_string(),
-            process_name,
-        });
-    }
-
-    ports
-}
-
-fn extract_port(addr: &str) -> u16 {
-    // Handles "0.0.0.0:22", "[::]:22", "*:22"
-    if let Some(colon_pos) = addr.rfind(':') {
-        let port_str = &addr[colon_pos + 1..];
-        port_str.parse::<u16>().unwrap_or(0)
-    } else {
-        0
-    }
-}
-
 #[tauri::command]
 pub async fn get_open_ports() -> Result<Vec<OpenPort>, String> {
-    tokio::task::spawn_blocking(|| {
-    let out = Command::new("ss")
-        .args(["-tlnp"])
-        .output()
-        .map_err(|e| format!("io_error:ss: {}", e))?;
-
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    Ok(parse_ss_tlnp_output(&stdout))
-    }).await.map_err(|e| format!("join_error:{e}"))?
+    let rows = crate::privileged_client::open_ports()
+        .await
+        .map_err(|e| e.wire())?;
+    Ok(rows
+        .into_iter()
+        .map(|row| OpenPort {
+            port: row.port,
+            protocol: row.protocol,
+            process_name: row.process_name,
+        })
+        .collect())
 }
 
 // ── Current Network Info ─────────────────────────────────────────────────────
@@ -440,154 +344,195 @@ pub async fn get_network_info() -> Result<NetworkInfo, String> {
 
 #[tauri::command]
 pub async fn toggle_firewall(enable: bool) -> Result<FirewallStatus, String> {
-    tokio::task::spawn_blocking(move || {
-    let arg = if enable { "enable" } else { "disable" };
-    let result = Command::new("ufw").arg(arg).output();
-
-    match result {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Err("tool_unavailable:ufw".to_string())
-        }
-        Err(e) => Err(format!("io_error:ufw: {}", e)),
-        Ok(_)  => Ok(FirewallStatus { enabled: enable }),
-    }
-    }).await.map_err(|e| format!("join_error:{e}"))?
+    crate::privileged_client::set_firewall_enabled(enable)
+        .await
+        .map(|enabled| FirewallStatus { enabled })
+        .map_err(|e| e.wire())
 }
 
-// ── DNS Block List (hosts-only) ───────────────────────────────────────────────
+// ── DNS Block List (daemon-managed /etc/hosts) ───────────────────────────────
+//
+// The desktop process never writes /etc/hosts. It sends the desired set of
+// enabled domains to the privileged service, which replaces only its managed
+// block and preserves unrelated entries.
 
-fn read_hosts() -> Result<String, String> {
-    fs::read_to_string(HOSTS_PATH).map_err(|e| format!("io_error:hosts: {}", e))
+fn revision() -> u64 {
+    (Utc::now().timestamp_millis() as u64).max(1)
 }
 
-fn is_pkexec_available() -> bool {
-    Command::new("which")
-        .arg("pkexec")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+fn apply_domains(domains: Vec<String>) -> Result<(), String> {
+    crate::privileged_client::apply_dns_blocklist_blocking(domains, revision())
+        .map(|_| ())
+        .map_err(|e| e.wire())
 }
 
-fn has_dns_write_access() -> bool {
-    fs::write(HOSTS_PATH, "").is_ok()
-        || is_pkexec_available()
+fn enabled_domains(entries: &[DnsBlockEntry]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|entry| entry.enabled)
+        .map(|entry| entry.domain.clone())
+        .collect()
 }
 
-/// One-time privilege setup: chown /etc/hosts to the current user so all
-/// subsequent writes happen without pkexec prompts.
-fn run_dns_privilege_setup() -> Result<(), String> {
-    let user = std::env::var("USER")
-        .or_else(|_| std::env::var("LOGNAME"))
-        .unwrap_or_else(|_| "root".to_string());
-
-    let script = format!("chown {user}:{user} /etc/hosts && chmod 644 /etc/hosts");
-
-    let status = Command::new("pkexec")
-        .args(["bash", "-c", &script])
-        .status()
-        .map_err(|e| format!("pkexec_not_found: {e}"))?;
-
-    if !status.success() {
-        return Err("permission_denied: Administrator password required".to_string());
-    }
-    if !has_dns_write_access() {
-        return Err("setup_failed: /etc/hosts is still not writable after setup".to_string());
-    }
-    Ok(())
+fn load_entries(conn: &Connection) -> Result<Vec<DnsBlockEntry>, String> {
+    db::get_dns_block_entries(conn, None, false).map_err(|e| format!("db_error:{e}"))
 }
 
-/// Write to /etc/hosts — tries direct write first (after one-time setup makes it
-/// writable), falls back to pkexec if still owned by root.
-fn write_hosts_file(content: &str) -> Result<(), String> {
-    match fs::write(HOSTS_PATH, content) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            let temp = std::env::temp_dir().join(format!("lsc-{}.tmp", std::process::id()));
-            std::fs::write(&temp, content).map_err(|e| format!("io_error:temp: {}", e))?;
-            let pkexec_status = Command::new("pkexec")
-                .args(["cp", temp.to_str().unwrap_or(""), HOSTS_PATH])
-                .status();
-            let _ = std::fs::remove_file(temp);
-            match pkexec_status {
-                Ok(s) if s.success() => Ok(()),
-                Ok(_) => Err("permission_denied: Administrator password required".to_string()),
-                Err(e) => Err(format!("permission_denied: cannot write {} ({})", HOSTS_PATH, e)),
-            }
-        }
-    }
-}
-
-/// Sync enabled DB entries to /etc/hosts.
-fn sync_dns_block_to_system(conn: &Connection) -> Result<(), String> {
-    let entries = db::get_dns_block_entries(conn, None, true)
-        .map_err(|e| format!("db_error:{e}"))?;
-
-    let hosts_content = read_hosts().unwrap_or_default();
-    let preserved: Vec<&str> = hosts_content
-        .lines()
-        .filter(|line| !line.contains(LSC_MARKER))
-        .collect();
-
-    let mut new_content = preserved.join("\n");
-    if !new_content.ends_with('\n') {
-        new_content.push('\n');
-    }
-    for entry in entries {
-        new_content.push_str(&format!("0.0.0.0 {} {} {}\n", entry.domain, LSC_MARKER, entry.added_at));
-    }
-    write_hosts_file(&new_content)?;
-
-    Ok(())
+fn default_blocklist() -> Vec<(&'static str, Vec<&'static str>)> {
+    vec![
+        (
+            "ads",
+            vec![
+                "doubleclick.net",
+                "googleadservices.com",
+                "googlesyndication.com",
+                "googleads.g.doubleclick.net",
+                "ads.yahoo.com",
+                "advertising.com",
+                "adsystem.amazon.com",
+                "ads.facebook.com",
+                "ads.twitter.com",
+                "ads.linkedin.com",
+                "ads.reddit.com",
+                "ads.tiktok.com",
+                "pagead2.googlesyndication.com",
+                "tpc.googlesyndication.com",
+            ],
+        ),
+        (
+            "malware",
+            vec![
+                "malware.com",
+                "phishing.com",
+                "virus.com",
+                "trojan.com",
+                "botnet.com",
+                "ransomware.com",
+                "spyware.com",
+                "adware.com",
+            ],
+        ),
+        (
+            "tracking",
+            vec![
+                "google-analytics.com",
+                "analytics.google.com",
+                "hotjar.com",
+                "mixpanel.com",
+                "segment.io",
+                "amplitude.com",
+                "heap.io",
+                "kissmetrics.com",
+                "quantserve.com",
+                "scorecardresearch.com",
+                "facebook-traffic.com",
+                "pixel.facebook.com",
+                "connect.facebook.net",
+            ],
+        ),
+        (
+            "social",
+            vec![
+                "pixel.instagram.com",
+                "analytics.instagram.com",
+                "ads.pinterest.com",
+                "analytics.pinterest.com",
+                "ads.snapchat.com",
+                "sc-analytics.appspot.com",
+            ],
+        ),
+        (
+            "nsfw",
+            vec![
+                "pornhub.com",
+                "xvideos.com",
+                "xnxx.com",
+                "xhamster.com",
+                "redtube.com",
+                "youporn.com",
+                "tube8.com",
+                "porn.com",
+                "onlyfans.com",
+                "chaturbate.com",
+                "stripchat.com",
+                "cam4.com",
+                "nhentai.net",
+                "hentaihaven.org",
+                "18comic.vip",
+                "adultfriendfinder.com",
+                "flirt4free.com",
+                "myfreecams.com",
+                "spankwire.com",
+                "keezmovies.com",
+            ],
+        ),
+    ]
 }
 
 fn seed_default_blocklist(conn: &Connection) -> Result<(), String> {
-    let categories: Vec<(&str, Vec<&str>)> = vec![
-        ("ads", vec![
-            "doubleclick.net", "googleadservices.com", "googlesyndication.com",
-            "googleads.g.doubleclick.net", "ads.yahoo.com", "advertising.com",
-            "adsystem.amazon.com", "ads.facebook.com", "ads.twitter.com",
-            "ads.linkedin.com", "ads.reddit.com", "ads.tiktok.com",
-            "pagead2.googlesyndication.com", "tpc.googlesyndication.com",
-        ]),
-        ("malware", vec![
-            "malware.com", "phishing.com", "virus.com", "trojan.com",
-            "botnet.com", "ransomware.com", "spyware.com", "adware.com",
-        ]),
-        ("tracking", vec![
-            "google-analytics.com", "analytics.google.com", "hotjar.com",
-            "mixpanel.com", "segment.io", "amplitude.com", "heap.io",
-            "kissmetrics.com", "quantserve.com", "scorecardresearch.com",
-            "facebook-traffic.com", "pixel.facebook.com", "connect.facebook.net",
-        ]),
-        ("social", vec![
-            "pixel.instagram.com", "analytics.instagram.com",
-            "ads.pinterest.com", "analytics.pinterest.com",
-            "ads.snapchat.com", "sc-analytics.appspot.com",
-        ]),
-        ("nsfw", vec![
-            "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com",
-            "redtube.com", "youporn.com", "tube8.com", "porn.com",
-            "onlyfans.com", "chaturbate.com", "stripchat.com", "cam4.com",
-            "nhentai.net", "hentaihaven.org", "18comic.vip",
-            "adultfriendfinder.com", "flirt4free.com", "myfreecams.com",
-            "spankwire.com", "keezmovies.com",
-        ]),
-    ];
-
     let now = Utc::now().to_rfc3339();
-    for (cat, domains) in categories {
+    for (category, domains) in default_blocklist() {
         for domain in domains {
-            let entry = crate::types::DnsBlockEntry {
+            let entry = DnsBlockEntry {
                 domain: domain.to_string(),
-                category: cat.to_string(),
+                category: category.to_string(),
                 source: "built-in".to_string(),
                 enabled: true,
                 added_at: now.clone(),
             };
-            let _ = db::upsert_dns_block_entry(conn, &entry);
+            db::upsert_dns_block_entry(conn, &entry)
+                .map_err(|e| format!("db_error:{e}"))?;
         }
     }
     Ok(())
+}
+
+/// Merge the built-in catalogue into an in-memory entry list without touching
+/// the database, so a failed daemon apply leaves persisted state unchanged.
+fn merge_default_blocklist(mut entries: Vec<DnsBlockEntry>) -> Vec<DnsBlockEntry> {
+    let now = Utc::now().to_rfc3339();
+    for (category, domains) in default_blocklist() {
+        for domain in domains {
+            if let Some(existing) = entries.iter_mut().find(|entry| entry.domain == domain) {
+                existing.category = category.to_string();
+                existing.source = "built-in".to_string();
+                existing.enabled = true;
+            } else {
+                entries.push(DnsBlockEntry {
+                    domain: domain.to_string(),
+                    category: category.to_string(),
+                    source: "built-in".to_string(),
+                    enabled: true,
+                    added_at: now.clone(),
+                });
+            }
+        }
+    }
+    entries
+}
+
+/// `needs_setup` is true whenever the privileged service cannot apply DNS
+/// changes. The accompanying reason lets the UI explain whether the service is
+/// missing, the account is unauthorized or a tool is unavailable.
+fn dns_backend_state() -> (bool, Option<String>) {
+    match crate::privileged_client::dns_status_blocking() {
+        Ok(status) => (!status.writable, None),
+        Err(error) => (true, Some(error.wire())),
+    }
+}
+
+fn dns_stats(conn: &Connection) -> Result<DnsBlockStats, String> {
+    let categories =
+        db::get_dns_block_categories(conn).map_err(|e| format!("db_error:{e}"))?;
+    let total = db::get_dns_block_enabled_count(conn).map_err(|e| format!("db_error:{e}"))?;
+    let (needs_setup, unavailable_reason) = dns_backend_state();
+    Ok(DnsBlockStats {
+        mode: "hosts".to_string(),
+        total_blocked: total,
+        categories,
+        needs_setup,
+        unavailable_reason,
+    })
 }
 
 #[tauri::command]
@@ -598,56 +543,66 @@ pub async fn get_dns_block_list(
     tokio::task::spawn_blocking(move || {
         let state = app.state::<db::DbState>();
         let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
-        let entries = db::get_dns_block_entries(&conn, category.as_deref(), false)
-            .map_err(|e| format!("db_error:{e}"))?;
-        Ok(entries)
-    }).await.map_err(|e| format!("join_error:{e}"))?
+        db::get_dns_block_entries(&conn, category.as_deref(), false)
+            .map_err(|e| format!("db_error:{e}"))
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
 }
 
 #[tauri::command]
 pub async fn get_dns_block_stats(app: AppHandle) -> Result<DnsBlockStats, String> {
     tokio::task::spawn_blocking(move || {
-        let state = app.state::<db::DbState>();
-        let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
-        let categories = db::get_dns_block_categories(&conn)
-            .map_err(|e| format!("db_error:{e}"))?;
-        let total = db::get_dns_block_enabled_count(&conn)
-            .map_err(|e| format!("db_error:{e}"))?;
+        // Do not hold the database lock while waiting on the daemon.
+        let (categories, total) = {
+            let state = app.state::<db::DbState>();
+            let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+            (
+                db::get_dns_block_categories(&conn).map_err(|e| format!("db_error:{e}"))?,
+                db::get_dns_block_enabled_count(&conn)
+                    .map_err(|e| format!("db_error:{e}"))?,
+            )
+        };
+        let (needs_setup, unavailable_reason) = dns_backend_state();
         Ok(DnsBlockStats {
             mode: "hosts".to_string(),
             total_blocked: total,
             categories,
-            needs_setup: !has_dns_write_access(),
+            needs_setup,
+            unavailable_reason,
         })
-    }).await.map_err(|e| format!("join_error:{e}"))?
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
 }
 
+/// Non-mutating availability check. Never writes to `/etc/hosts`; it asks the
+/// privileged service whether it is authorized to manage the file.
 #[tauri::command]
 pub async fn check_dns_privileges() -> Result<bool, String> {
     tokio::task::spawn_blocking(|| {
-        Ok(has_dns_write_access())
-    }).await.map_err(|e| format!("join_error:{e}"))?
+        crate::privileged_client::dns_status_blocking()
+            .map(|status| status.writable)
+            .map_err(|e| e.wire())
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
 }
 
+/// Kept for frontend compatibility. This no longer elevates or changes file
+/// ownership; it seeds the built-in catalogue and asks the daemon to apply it.
 #[tauri::command]
 pub async fn setup_dns_privileges(app: AppHandle) -> Result<DnsBlockStats, String> {
     tokio::task::spawn_blocking(move || {
-        run_dns_privilege_setup()?;
         let state = app.state::<db::DbState>();
         let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+        let entries = merge_default_blocklist(load_entries(&conn)?);
+        apply_domains(enabled_domains(&entries))?;
         seed_default_blocklist(&conn)?;
-        sync_dns_block_to_system(&conn)?;
-        let categories = db::get_dns_block_categories(&conn)
-            .map_err(|e| format!("db_error:{e}"))?;
-        let total = db::get_dns_block_enabled_count(&conn)
-            .map_err(|e| format!("db_error:{e}"))?;
-        Ok(DnsBlockStats {
-            mode: "hosts".to_string(),
-            total_blocked: total,
-            categories,
-            needs_setup: false,
-        })
-    }).await.map_err(|e| format!("join_error:{e}"))?
+        dns_stats(&conn)
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
 }
 
 #[tauri::command]
@@ -659,19 +614,41 @@ pub async fn add_dns_block_entry(
     tokio::task::spawn_blocking(move || {
         let state = app.state::<db::DbState>();
         let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
-        let entry = crate::types::DnsBlockEntry {
-            domain: domain.trim().to_lowercase(),
-            category: category.unwrap_or_else(|| "custom".to_string()),
+
+        let domain = domain.trim().to_lowercase();
+        let category = category.unwrap_or_else(|| "custom".to_string());
+        let added_at = Utc::now().to_rfc3339();
+        let mut entries = load_entries(&conn)?;
+        if let Some(existing) = entries.iter_mut().find(|entry| entry.domain == domain) {
+            existing.category = category.clone();
+            existing.source = "manual".to_string();
+            existing.enabled = true;
+        } else {
+            entries.push(DnsBlockEntry {
+                domain: domain.clone(),
+                category: category.clone(),
+                source: "manual".to_string(),
+                enabled: true,
+                added_at: added_at.clone(),
+            });
+        }
+
+        // Apply first: the database must not claim a block that the system
+        // rejected.
+        apply_domains(enabled_domains(&entries))?;
+
+        let entry = DnsBlockEntry {
+            domain,
+            category,
             source: "manual".to_string(),
             enabled: true,
-            added_at: Utc::now().to_rfc3339(),
+            added_at,
         };
         db::upsert_dns_block_entry(&conn, &entry).map_err(|e| format!("db_error:{e}"))?;
-        sync_dns_block_to_system(&conn)?;
-        let entries = db::get_dns_block_entries(&conn, None, false)
-            .map_err(|e| format!("db_error:{e}"))?;
-        Ok(entries)
-    }).await.map_err(|e| format!("join_error:{e}"))?
+        load_entries(&conn)
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
 }
 
 #[tauri::command]
@@ -682,12 +659,14 @@ pub async fn remove_dns_block_entry(
     tokio::task::spawn_blocking(move || {
         let state = app.state::<db::DbState>();
         let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+        let mut entries = load_entries(&conn)?;
+        entries.retain(|entry| entry.domain != domain);
+        apply_domains(enabled_domains(&entries))?;
         db::delete_dns_block_entry(&conn, &domain).map_err(|e| format!("db_error:{e}"))?;
-        sync_dns_block_to_system(&conn)?;
-        let entries = db::get_dns_block_entries(&conn, None, false)
-            .map_err(|e| format!("db_error:{e}"))?;
-        Ok(entries)
-    }).await.map_err(|e| format!("join_error:{e}"))?
+        load_entries(&conn)
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
 }
 
 #[tauri::command]
@@ -699,13 +678,17 @@ pub async fn set_dns_entry_enabled(
     tokio::task::spawn_blocking(move || {
         let state = app.state::<db::DbState>();
         let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+        let mut entries = load_entries(&conn)?;
+        if let Some(entry) = entries.iter_mut().find(|entry| entry.domain == domain) {
+            entry.enabled = enabled;
+        }
+        apply_domains(enabled_domains(&entries))?;
         db::set_dns_entry_enabled(&conn, &domain, enabled)
             .map_err(|e| format!("db_error:{e}"))?;
-        sync_dns_block_to_system(&conn)?;
-        let entries = db::get_dns_block_entries(&conn, None, false)
-            .map_err(|e| format!("db_error:{e}"))?;
-        Ok(entries)
-    }).await.map_err(|e| format!("join_error:{e}"))?
+        load_entries(&conn)
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
 }
 
 #[tauri::command]
@@ -717,20 +700,17 @@ pub async fn toggle_dns_category(
     tokio::task::spawn_blocking(move || {
         let state = app.state::<db::DbState>();
         let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+        let mut entries = load_entries(&conn)?;
+        for entry in entries.iter_mut().filter(|entry| entry.category == category) {
+            entry.enabled = enabled;
+        }
+        apply_domains(enabled_domains(&entries))?;
         db::set_dns_category_enabled(&conn, &category, enabled)
             .map_err(|e| format!("db_error:{e}"))?;
-        sync_dns_block_to_system(&conn)?;
-        let categories = db::get_dns_block_categories(&conn)
-            .map_err(|e| format!("db_error:{e}"))?;
-        let total = db::get_dns_block_enabled_count(&conn)
-            .map_err(|e| format!("db_error:{e}"))?;
-        Ok(DnsBlockStats {
-            mode: "hosts".to_string(),
-            total_blocked: total,
-            categories,
-            needs_setup: !has_dns_write_access(),
-        })
-    }).await.map_err(|e| format!("join_error:{e}"))?
+        dns_stats(&conn)
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
 }
 
 #[tauri::command]
@@ -741,22 +721,13 @@ pub async fn import_dns_blocklist(
     tokio::task::spawn_blocking(move || {
         let state = app.state::<db::DbState>();
         let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
-
-        // Always seed (upsert skips existing, adds new categories like nsfw)
+        let entries = merge_default_blocklist(load_entries(&conn)?);
+        apply_domains(enabled_domains(&entries))?;
         seed_default_blocklist(&conn)?;
-
-        sync_dns_block_to_system(&conn)?;
-        let categories = db::get_dns_block_categories(&conn)
-            .map_err(|e| format!("db_error:{e}"))?;
-        let total = db::get_dns_block_enabled_count(&conn)
-            .map_err(|e| format!("db_error:{e}"))?;
-        Ok(DnsBlockStats {
-            mode: "hosts".to_string(),
-            total_blocked: total,
-            categories,
-            needs_setup: !has_dns_write_access(),
-        })
-    }).await.map_err(|e| format!("join_error:{e}"))?
+        dns_stats(&conn)
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
 }
 
 // ── Network Usage ────────────────────────────────────────────────────────────

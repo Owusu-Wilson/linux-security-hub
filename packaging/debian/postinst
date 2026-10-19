@@ -1,0 +1,43 @@
+#!/bin/sh
+set -e
+
+# Tauri's generated package does not run dh_installsystemd, so provision the
+# default policy and service lifecycle here. Existing administrator policy is
+# never overwritten on upgrade.
+
+if [ "$1" = "configure" ]; then
+    install -d -m 0755 -o root -g root /etc/linux-security-hub
+
+    for name in access.json services.allow; do
+        if [ ! -e "/etc/linux-security-hub/$name" ]; then
+            install -m 0600 -o root -g root \
+                "/usr/share/linux-security-hub/defaults/$name" \
+                "/etc/linux-security-hub/$name"
+        fi
+        chown root:root "/etc/linux-security-hub/$name"
+        chmod 0600 "/etc/linux-security-hub/$name"
+    done
+
+    chown root:root /usr/libexec/linux-security-hubd
+    chmod 0755 /usr/libexec/linux-security-hubd
+
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper enable linux-security-hub.service >/dev/null 2>&1 || true
+    fi
+
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null 2>&1 || true
+        if command -v deb-systemd-invoke >/dev/null 2>&1; then
+            if [ -n "$2" ]; then
+                deb-systemd-invoke restart linux-security-hub.service >/dev/null 2>&1 || true
+            else
+                deb-systemd-invoke start linux-security-hub.service >/dev/null 2>&1 || true
+            fi
+        fi
+    fi
+
+    echo "Linux Security Hub installed with deny-all privileged access." >&2
+    echo "Enroll an account explicitly: sudo linux-security-hubd --enroll-user <name>" >&2
+fi
+
+exit 0

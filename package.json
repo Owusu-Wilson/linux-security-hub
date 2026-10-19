@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:helper": "sh scripts/build-helper.sh",
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest --run"

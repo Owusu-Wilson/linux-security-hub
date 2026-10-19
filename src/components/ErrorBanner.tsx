@@ -10,10 +10,25 @@ const ErrorBanner = ({ module }: { module: string }) => {
 
   if (!error) return null;
 
-  const isToolUnavailable = error.includes('tool_unavailable');
-  const message = isToolUnavailable
-    ? `Required tool not found: ${error.split(':')[1] ?? 'unknown'}. Some features may be unavailable.`
-    : error;
+  const message = (() => {
+    if (error.startsWith('tool_unavailable:')) {
+      const tool = error.slice('tool_unavailable:'.length) || 'unknown';
+      return `Required tool not found: ${tool}. Some features may be unavailable.`;
+    }
+    if (error.startsWith('unauthorized:')) {
+      return 'This account is not enrolled for privileged operations. Ask an administrator to enroll it, then restart the app.';
+    }
+    if (error.startsWith('version_mismatch:')) {
+      return 'The desktop app and privileged service versions are incompatible. Upgrade both packages and restart the app.';
+    }
+    if (error.startsWith('unavailable:')) {
+      return 'The privileged service is unavailable. Install or start linux-security-hub.service, then try again.';
+    }
+    if (error.startsWith('timeout:')) {
+      return 'The privileged service did not respond in time. Check its status and try again.';
+    }
+    return error;
+  })();
 
   return (
     <div

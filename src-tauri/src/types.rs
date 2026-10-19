@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 pub struct DashboardStatus {
     pub security_score: u8,
     pub firewall_enabled: bool,
+    /// False when the privileged service is unavailable, so the UI does not
+    /// present "disabled" as an observed firewall state.
+    pub firewall_status_known: bool,
     pub vpn_connected: bool,
     pub active_device_count: u32,
     pub high_alert_count: u32,
@@ -79,6 +82,9 @@ pub struct DnsBlockStats {
     pub total_blocked: u32,
     pub categories: Vec<DnsBlockCategory>,
     pub needs_setup: bool,
+    /// Actionable reason when `needs_setup` is true, e.g. service unavailable
+    /// or this account is not enrolled.
+    pub unavailable_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

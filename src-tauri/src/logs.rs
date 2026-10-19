@@ -3,7 +3,7 @@ use std::io::Write;
 
 use tauri::{AppHandle, Manager};
 
-use crate::db::{self, get_log_events_filtered, get_log_events_paginated, severity_to_str};
+use crate::db::{self, get_log_events_filtered, severity_to_str};
 use crate::types::LogFilters;
 
 /// Return a paginated list of log events (page is 1-indexed, 50 per page).

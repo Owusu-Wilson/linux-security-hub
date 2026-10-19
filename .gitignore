@@ -12,6 +12,12 @@ dist
 dist-ssr
 *.local
 
+# Staged privileged helper binary (built by scripts/build-helper.sh)
+packaging/build/
+
+# Standalone crate build output
+crates/*/target/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

@@ -6,7 +6,8 @@ import {
   Users,
   Lock,
   Check,
-  Radio
+  Radio,
+  Package
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -17,6 +18,7 @@ const NAV_ITEMS = [
   { path: '/vpn',        label: 'VPN',       icon: Lock },
   { path: '/alerts',     label: 'Alerts',    icon: Activity },
   { path: '/connections', label: 'Monitors', icon: Radio },
+  { path: '/onboarding', label: 'Deps', icon: Package },
 ];
 
 const Sidebar = () => {

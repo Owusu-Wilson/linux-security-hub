@@ -8,28 +8,6 @@ use crate::types::DashboardStatus;
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// Returns `true` when `ufw status` reports the firewall as active.
-fn check_firewall() -> bool {
-    Command::new("ufw")
-        .arg("status")
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains("Status: active"))
-        .unwrap_or(false)
-}
-
-/// Returns `true` when `nmcli -t -f STATE general` reports "connected".
-fn check_vpn() -> bool {
-    Command::new("nmcli")
-        .args(["-t", "-f", "STATE", "general"])
-        .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim()
-                .eq_ignore_ascii_case("connected")
-        })
-        .unwrap_or(false)
-}
-
 /// Returns the number of ARP entries (active devices on the local network).
 fn get_device_count() -> u32 {
     Command::new("arp")
@@ -128,8 +106,16 @@ pub fn compute_security_score(
 #[tauri::command]
 pub async fn get_dashboard_status(app: AppHandle) -> Result<DashboardStatus, String> {
     tokio::task::spawn_blocking(move || {
-        let firewall_enabled = check_firewall();
-        let vpn_connected = check_vpn();
+        // Firewall state is protected; it must come from the daemon. If the
+        // service is unavailable we report "unknown" rather than "disabled".
+        let (firewall_enabled, firewall_status_known) =
+            match crate::privileged_client::firewall_status_blocking() {
+                Ok(enabled) => (enabled, true),
+                Err(_) => (false, false),
+            };
+        let vpn_connected = crate::privileged_client::vpn_profiles_blocking()
+            .map(|profiles| profiles.iter().any(|profile| profile.state == "connected"))
+            .unwrap_or(false);
         let active_device_count = get_device_count();
 
         // Query the DB for unacknowledged high-severity alerts.
@@ -149,7 +135,7 @@ pub async fn get_dashboard_status(app: AppHandle) -> Result<DashboardStatus, Str
         let no_suspicious = !has_suspicious_services();
 
         let security_score = compute_security_score(
-            firewall_enabled,
+            firewall_status_known && firewall_enabled,
             vpn_connected,
             high_alert_count == 0,
             no_world_writable,
@@ -159,11 +145,14 @@ pub async fn get_dashboard_status(app: AppHandle) -> Result<DashboardStatus, Str
         Ok(DashboardStatus {
             security_score,
             firewall_enabled,
+            firewall_status_known,
             vpn_connected,
             active_device_count,
             high_alert_count,
         })
-    }).await.map_err(|e| format!("join_error:{e}"))?
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
 }
 
 // ---------------------------------------------------------------------------

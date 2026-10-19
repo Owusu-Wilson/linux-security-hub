@@ -6,6 +6,7 @@ import {
 import { getDashboardStatus, getSystemInfo } from '../hooks/useBackend';
 import { usePolling } from '../hooks/usePolling';
 import { useSecurityStore } from '../store/useSecurityStore';
+import { usePrivilegedAvailable } from '../hooks/usePrivilegedAvailable';
 import { useNavigate } from 'react-router-dom';
 import ShieldIndicator from '../components/ShieldIndicator';
 import type { SystemInfo } from '../types';
@@ -26,6 +27,7 @@ function formatBytes(bytes: number): string {
 
 const Dashboard = () => {
   const { dashboardStatus, setDashboardStatus, setError, clearError } = useSecurityStore();
+  const privilegedAvailable = usePrivilegedAvailable();
   const navigate = useNavigate();
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
 
@@ -179,22 +181,34 @@ const Dashboard = () => {
             <span>Security Status</span>
           </div>
           <div className="dashboard-card-body" style={{ gap: 0 }}>
-            {[
-              { label: 'Firewall', ok: dashboardStatus?.firewallEnabled, value: dashboardStatus?.firewallEnabled ? 'Active' : 'Inactive' },
-              { label: 'VPN', ok: dashboardStatus?.vpnConnected, value: dashboardStatus?.vpnConnected ? 'Connected' : 'Disconnected' },
-              { label: 'Devices', ok: true, value: String(dashboardStatus?.activeDeviceCount ?? 0) },
-              { label: 'Alerts', ok: (dashboardStatus?.highAlertCount ?? 0) === 0, value: String(dashboardStatus?.highAlertCount ?? 0) },
-            ].map((stat, i) => (
-              <div key={i} className="dashboard-status-row">
-                <div className="dashboard-status-left">
-                  <div className={`dashboard-status-dot ${stat.ok ? 'dashboard-status-dot--ok' : 'dashboard-status-dot--bad'}`} />
-                  <span className="dashboard-status-label">{stat.label}</span>
+            {(() => {
+              const firewallKnown = dashboardStatus?.firewallStatusKnown ?? false;
+              const stats = [
+                {
+                  label: 'Firewall',
+                  state: !firewallKnown ? 'unknown' : dashboardStatus?.firewallEnabled ? 'ok' : 'bad',
+                  value: !firewallKnown ? 'Status unavailable' : dashboardStatus?.firewallEnabled ? 'Active' : 'Inactive',
+                },
+                {
+                  label: 'VPN',
+                  state: !privilegedAvailable ? 'unknown' : dashboardStatus?.vpnConnected ? 'ok' : 'bad',
+                  value: !privilegedAvailable ? 'Status unavailable' : dashboardStatus?.vpnConnected ? 'Connected' : 'Disconnected',
+                },
+                { label: 'Devices', state: 'ok', value: String(dashboardStatus?.activeDeviceCount ?? 0) },
+                { label: 'Alerts', state: (dashboardStatus?.highAlertCount ?? 0) === 0 ? 'ok' : 'bad', value: String(dashboardStatus?.highAlertCount ?? 0) },
+              ];
+              return stats.map((stat, i) => (
+                <div key={i} className="dashboard-status-row">
+                  <div className="dashboard-status-left">
+                    <div className={`dashboard-status-dot dashboard-status-dot--${stat.state}`} />
+                    <span className="dashboard-status-label">{stat.label}</span>
+                  </div>
+                  <span className={`dashboard-status-value dashboard-status-value--${stat.state}`}>
+                    {stat.value}
+                  </span>
                 </div>
-                <span className={`dashboard-status-value ${stat.ok ? 'dashboard-status-value--ok' : 'dashboard-status-value--bad'}`}>
-                  {stat.value}
-                </span>
-              </div>
-            ))}
+              ));
+            })()}
           </div>
         </div>
       </div>

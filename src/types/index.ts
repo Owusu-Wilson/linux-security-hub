@@ -4,6 +4,7 @@ export type Severity = 'High' | 'Medium' | 'Info';
 export interface DashboardStatus {
   securityScore: number;        // 0–100
   firewallEnabled: boolean;
+  firewallStatusKnown: boolean;
   vpnConnected: boolean;
   activeDeviceCount: number;
   highAlertCount: number;
@@ -78,6 +79,25 @@ export interface DnsBlockStats {
   totalBlocked: number;
   categories: DnsBlockCategory[];
   needsSetup: boolean;
+  unavailableReason?: string | null;
+}
+
+// ── Privileged backend readiness ─────────────────────────────────────────────
+
+export type BackendState =
+  | 'ready'
+  | 'degraded'
+  | 'service_unavailable'
+  | 'unauthorized'
+  | 'version_mismatch';
+
+export interface BackendReadiness {
+  state: BackendState;
+  message: string;
+  protocolVersion?: number | null;
+  daemonVersion?: string | null;
+  missingTools: string[];
+  persistentAccess: boolean;
 }
 
 export interface ScanProgress {
@@ -240,6 +260,16 @@ export interface NmapResult {
   hostname: string;
   ports: NmapPort[];
   scanType: string;
+}
+
+// ── Onboarding / Dependencies ────────────────────────────────────────────────
+
+export interface DependencyInfo {
+  binary: string;
+  packageName: string;
+  category: string;
+  description: string;
+  installed: boolean;
 }
 
 // ── WireGuard ────────────────────────────────────────────────────────────────

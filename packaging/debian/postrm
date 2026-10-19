@@ -1,0 +1,29 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper disable linux-security-hub.service >/dev/null 2>&1 || true
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null 2>&1 || true
+    fi
+fi
+
+if [ "$1" = "purge" ]; then
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper purge linux-security-hub.service >/dev/null 2>&1 || true
+        deb-systemd-helper unmask linux-security-hub.service >/dev/null 2>&1 || true
+    fi
+
+    rm -f /etc/linux-security-hub/access.json
+    rm -f /etc/linux-security-hub/services.allow
+    rmdir /etc/linux-security-hub 2>/dev/null || true
+    rm -rf /var/lib/linux-security-hub
+
+    echo "Linux Security Hub policy and state removed." >&2
+    echo "Managed /etc/hosts entries, firewall rules and WireGuard interfaces are not reset automatically." >&2
+    echo "See /usr/share/doc/linux-security-hub/privileged-service.md for cleanup steps." >&2
+fi
+
+exit 0

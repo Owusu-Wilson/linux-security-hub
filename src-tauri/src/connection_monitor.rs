@@ -1,45 +1,25 @@
+//! Background connection monitor.
+//!
+//! Socket and journal visibility requires root on a normal multi-user system,
+//! so the protected reads go through the privileged helper. The helper bounds
+//! the returned rows and the query window. If the service is unavailable or
+//! this account is not enrolled, the monitor simply skips that poll rather
+//! than falling back to incomplete or unprivileged data.
+
 use crate::alerts::generate_alert;
+use crate::privileged_client;
 use crate::types::Severity;
+use security_hub_protocol::ConnectionInfo;
 use std::collections::{HashMap, HashSet};
-use std::process::Command;
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
-const SSH_PORT: &str = "22";
-const BRUTE_FORCE_THRESHOLD: usize = 5;
-const BRUTE_FORCE_WINDOW_SECS: u64 = 300;
+const SSH_PORT: u16 = 22;
+const BRUTE_FORCE_THRESHOLD: u32 = 5;
 const SCAN_THRESHOLD: usize = 15;
 const SCAN_WINDOW_SECS: u64 = 120;
 const POLL_INTERVAL_SECS: u64 = 10;
-
-struct BruteForceTracker {
-    attempts: HashMap<String, Vec<Instant>>,
-}
-
-impl BruteForceTracker {
-    fn new() -> Self {
-        Self { attempts: HashMap::new() }
-    }
-
-    fn record_attempt(&mut self, ip: String) -> bool {
-        let now = Instant::now();
-        let cutoff = now - Duration::from_secs(BRUTE_FORCE_WINDOW_SECS);
-        let entries = self.attempts.entry(ip.clone()).or_default();
-        entries.retain(|t| *t > cutoff);
-        entries.push(now);
-        entries.len() >= BRUTE_FORCE_THRESHOLD
-    }
-
-    fn cleanup(&mut self) {
-        let now = Instant::now();
-        let cutoff = now - Duration::from_secs(BRUTE_FORCE_WINDOW_SECS);
-        self.attempts.retain(|_, times| {
-            times.retain(|t| *t > cutoff);
-            !times.is_empty()
-        });
-    }
-}
 
 struct PortScanTracker {
     hits: HashMap<String, (HashSet<u16>, Instant)>,
@@ -47,7 +27,9 @@ struct PortScanTracker {
 
 impl PortScanTracker {
     fn new() -> Self {
-        Self { hits: HashMap::new() }
+        Self {
+            hits: HashMap::new(),
+        }
     }
 
     fn record(&mut self, ip: String, port: u16) -> bool {
@@ -55,11 +37,13 @@ impl PortScanTracker {
         let cutoff = now - Duration::from_secs(SCAN_WINDOW_SECS);
         if let Some((_ports, started)) = self.hits.get(&ip) {
             if *started < cutoff {
-                let entry = (HashSet::new(), now);
-                self.hits.insert(ip.clone(), entry);
+                self.hits.insert(ip.clone(), (HashSet::new(), now));
             }
         }
-        let entry = self.hits.entry(ip.clone()).or_insert_with(|| (HashSet::new(), now));
+        let entry = self
+            .hits
+            .entry(ip)
+            .or_insert_with(|| (HashSet::new(), now));
         entry.0.insert(port);
         entry.0.len() >= SCAN_THRESHOLD
     }
@@ -72,39 +56,54 @@ impl PortScanTracker {
 }
 
 fn send_native_notification(app: &AppHandle, title: &str, body: &str) {
-    let _ = app.notification()
+    let _ = app
+        .notification()
         .builder()
         .title(title)
         .body(body)
         .show();
 }
 
-fn check_ssh_connections(app: &AppHandle, known_ssh: &mut HashSet<String>) {
-    let output = Command::new("ss")
-        .args(["-tunap"])
-        .output();
-    let output = match output {
-        Ok(o) if o.status.success() => o,
-        _ => return,
+fn port_of(address: &str) -> Option<u16> {
+    address.rsplit_once(':').and_then(|(_, port)| port.parse().ok())
+}
+
+/// Extract the peer address, handling IPv6 brackets and wildcard listeners.
+fn remote_ip(address: &str) -> Option<String> {
+    if address.ends_with(":*") || address == "*:*" {
+        return None;
+    }
+    let host = if let Some(rest) = address.strip_prefix('[') {
+        rest.split_once("]:").map(|(host, _)| host)?
+    } else {
+        address.rsplit_once(':').map(|(host, _)| host)?
     };
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    if host.is_empty() || matches!(host, "*" | "0.0.0.0" | "::") {
+        return None;
+    }
+    Some(host.to_string())
+}
+
+fn fetch_connections() -> Vec<ConnectionInfo> {
+    // A missing service is expected during onboarding; do not turn every poll
+    // into an alert. Authorization failures behave the same way.
+    privileged_client::active_connections_blocking().unwrap_or_default()
+}
+
+fn check_ssh_connections(app: &AppHandle, known_ssh: &mut HashSet<String>) {
     let mut current_ssh: HashSet<String> = HashSet::new();
 
-    for line in stdout.lines() {
-        if !line.contains(&format!(":{SSH_PORT} ")) {
+    for row in fetch_connections() {
+        if port_of(&row.local_address) != Some(SSH_PORT) {
             continue;
         }
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 6 { continue; }
-        let remote = parts[4];
-        if remote == "0.0.0.0:*" || remote.starts_with('[') || remote == "*:*" {
+        let Some(ip) = remote_ip(&row.remote_address) else {
             continue;
-        }
-        let key = remote.to_string();
+        };
+        let key = format!("{ip}:{}", port_of(&row.remote_address).unwrap_or(0));
         current_ssh.insert(key.clone());
-        if !known_ssh.contains(&key) && remote != "0.0.0.0:*" {
-            let ip = remote.split(':').next().unwrap_or(remote);
-            let desc = format!("New SSH connection from {}", ip);
+        if !known_ssh.contains(&key) {
+            let desc = format!("New SSH connection from {ip}");
             generate_alert(app, Severity::Medium, "connection_monitor", &desc);
             send_native_notification(app, "SSH Connection Detected", &desc);
         }
@@ -112,70 +111,47 @@ fn check_ssh_connections(app: &AppHandle, known_ssh: &mut HashSet<String>) {
     *known_ssh = current_ssh;
 }
 
-fn check_brute_force(app: &AppHandle, tracker: &mut BruteForceTracker) {
-    let output = Command::new("journalctl")
-        .args(["-u", "sshd", "-n", "200", "--no-pager", "--since", "10 min ago"])
-        .output();
-    let output = match output {
-        Ok(o) if o.status.success() => o,
-        _ => return,
+fn check_brute_force(app: &AppHandle, alerted: &mut HashMap<String, u32>) {
+    let failures = match privileged_client::ssh_auth_failures_blocking(10) {
+        Ok(failures) => failures,
+        Err(_) => return,
     };
-    let stdout = String::from_utf8_lossy(&output.stdout);
 
-    for line in stdout.lines() {
-        if !line.contains("Failed password") {
-            continue;
+    let observed: HashSet<String> = failures.iter().map(|row| row.ip.clone()).collect();
+    alerted.retain(|ip, _| observed.contains(ip));
+
+    for row in failures {
+        let previously_alerted = alerted.get(&row.ip).copied().unwrap_or(0);
+        if row.failures >= BRUTE_FORCE_THRESHOLD && previously_alerted < BRUTE_FORCE_THRESHOLD {
+            let desc = format!(
+                "Possible brute-force attack from {} ({} failed attempts)",
+                row.ip, row.failures
+            );
+            generate_alert(app, Severity::High, "connection_monitor", &desc);
+            send_native_notification(app, "Brute Force Detected", &desc);
         }
-        let ip = line.split_whitespace()
-            .filter_map(|w| {
-                let w = w.trim_matches(|c: char| c == ':' || c == '\'' || c == '"');
-                if w.contains('.') && w.chars().all(|c| c.is_ascii_digit() || c == '.') {
-                    Some(w.to_string())
-                } else {
-                    None
-                }
-            })
-            .next();
-        if let Some(ip) = ip {
-            if tracker.record_attempt(ip.clone()) {
-                let desc = format!("Possible brute-force attack from {} ({} failed attempts)", ip, BRUTE_FORCE_THRESHOLD);
-                generate_alert(app, Severity::High, "connection_monitor", &desc);
-                send_native_notification(app, "Brute Force Detected", &desc);
-                tracker.cleanup();
-            }
-        }
+        alerted.insert(row.ip, row.failures);
     }
-    tracker.cleanup();
 }
 
 fn check_port_scan(app: &AppHandle, tracker: &mut PortScanTracker) {
-    let output = Command::new("ss")
-        .args(["-tunap"])
-        .output();
-    let output = match output {
-        Ok(o) if o.status.success() => o,
-        _ => return,
-    };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-
-    for line in stdout.lines() {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 6 { continue; }
-        let state = parts[1];
-        if state != "SYN-RECV" && state != "LAST-ACK" {
+    for row in fetch_connections() {
+        if row.state != "SYN-RECV" && row.state != "LAST-ACK" {
             continue;
         }
-        let local = parts[3];
-        let local_port: u16 = local.split(':').last().and_then(|p| p.parse().ok()).unwrap_or(0);
-        if local_port == 0 { continue; }
-
-        let remote = parts[4].split(':').next().unwrap_or("");
-        if remote.is_empty() || remote == "0.0.0.0" || remote.starts_with('[') {
+        let Some(local_port) = port_of(&row.local_address) else {
+            continue;
+        };
+        if local_port == 0 {
             continue;
         }
-        let ip = remote.to_string();
+        let Some(ip) = remote_ip(&row.remote_address) else {
+            continue;
+        };
         if tracker.record(ip.clone(), local_port) {
-            let desc = format!("Possible port scan detected from {} (hit {} ports)", ip, SCAN_THRESHOLD);
+            let desc = format!(
+                "Possible port scan detected from {ip} (hit {SCAN_THRESHOLD} ports)"
+            );
             generate_alert(app, Severity::High, "connection_monitor", &desc);
             send_native_notification(app, "Port Scan Detected", &desc);
             tracker.cleanup();
@@ -186,7 +162,7 @@ fn check_port_scan(app: &AppHandle, tracker: &mut PortScanTracker) {
 
 pub fn start_connection_monitor(app_handle: AppHandle) {
     std::thread::spawn(move || {
-        let mut brute_force = BruteForceTracker::new();
+        let mut brute_force: HashMap<String, u32> = HashMap::new();
         let mut port_scan = PortScanTracker::new();
         let mut known_ssh: HashSet<String> = HashSet::new();
 
@@ -197,4 +173,28 @@ pub fn start_connection_monitor(app_handle: AppHandle) {
             check_port_scan(&app_handle, &mut port_scan);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_peer_addresses_and_skips_wildcards() {
+        assert_eq!(remote_ip("203.0.113.9:51234").as_deref(), Some("203.0.113.9"));
+        assert_eq!(
+            remote_ip("[2001:db8::1]:51234").as_deref(),
+            Some("2001:db8::1")
+        );
+        assert_eq!(remote_ip("0.0.0.0:*"), None);
+        assert_eq!(remote_ip("*:*"), None);
+        assert_eq!(remote_ip("0.0.0.0:22"), None);
+    }
+
+    #[test]
+    fn parses_local_ports() {
+        assert_eq!(port_of("192.168.1.2:22"), Some(22));
+        assert_eq!(port_of("[::]:443"), Some(443));
+        assert_eq!(port_of("bad"), None);
+    }
 }

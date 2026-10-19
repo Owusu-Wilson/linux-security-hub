@@ -1,16 +1,19 @@
 import { create } from 'zustand';
 import { listen } from '@tauri-apps/api/event';
-import type { DashboardStatus, VpnProfile, Alert } from '../types';
+import type { BackendReadiness, DashboardStatus, VpnProfile, Alert } from '../types';
 
 interface SecurityState {
   dashboardStatus: DashboardStatus | null;
+  backendReadiness: BackendReadiness | null;
   errors: Record<string, string>;
   killSwitchEnabled: boolean;
   vpnConnected: boolean;
   firewallEnabled: boolean;
+  firewallStatusKnown: boolean;
   highAlertCount: number;
 
   setDashboardStatus: (status: DashboardStatus) => void;
+  setBackendReadiness: (readiness: BackendReadiness) => void;
   setError: (module: string, error: string) => void;
   clearError: (module: string) => void;
   setKillSwitchEnabled: (enabled: boolean) => void;
@@ -22,10 +25,12 @@ interface SecurityState {
 
 export const useSecurityStore = create<SecurityState>((set) => ({
   dashboardStatus: null,
+  backendReadiness: null,
   errors: {},
   killSwitchEnabled: false,
   vpnConnected: false,
   firewallEnabled: false,
+  firewallStatusKnown: false,
   highAlertCount: 0,
 
   setDashboardStatus: (status) =>
@@ -33,8 +38,11 @@ export const useSecurityStore = create<SecurityState>((set) => ({
       dashboardStatus: status,
       vpnConnected: status.vpnConnected,
       firewallEnabled: status.firewallEnabled,
+      firewallStatusKnown: status.firewallStatusKnown,
       highAlertCount: status.highAlertCount,
     }),
+
+  setBackendReadiness: (readiness) => set({ backendReadiness: readiness }),
 
   setError: (module, error) =>
     set((state) => ({ errors: { ...state.errors, [module]: error } })),
@@ -48,7 +56,7 @@ export const useSecurityStore = create<SecurityState>((set) => ({
 
   setKillSwitchEnabled: (enabled) => set({ killSwitchEnabled: enabled }),
   setVpnConnected: (connected) => set({ vpnConnected: connected }),
-  setFirewallEnabled: (enabled) => set({ firewallEnabled: enabled }),
+  setFirewallEnabled: (enabled) => set({ firewallEnabled: enabled, firewallStatusKnown: true }),
   setHighAlertCount: (count) => set({ highAlertCount: count }),
 
   initEventListeners: async () => {

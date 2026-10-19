@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { getServices, getProcesses, setServiceStartup } from '../hooks/useBackend';
+import { usePrivilegedAvailable } from '../hooks/usePrivilegedAvailable';
 import type { ServiceInfo, ProcessInfo } from '../types';
 
 type Tab = 'services' | 'processes';
@@ -98,11 +99,13 @@ function simpleIconUrl(slug: string) {
 // ---------------------------------------------------------------------------
 
 const ServicesMonitoring = () => {
+  const privilegedAvailable = usePrivilegedAvailable();
   const [activeTab, setActiveTab] = useState<Tab>('services');
 
   const [services, setServices] = useState<ServiceInfo[]>([]);
   const [servicesLoading, setServicesLoading] = useState(false);
   const [servicesError, setServicesError] = useState<string | null>(null);
+  const [startupError, setStartupError] = useState<string | null>(null);
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<ServiceCategory | 'all'>('all');
 
@@ -141,6 +144,7 @@ const ServicesMonitoring = () => {
   };
 
   const handleToggleStartup = async (name: string, currentEnabled: boolean) => {
+    setStartupError(null);
     try {
       await setServiceStartup(name, !currentEnabled);
       setServices((prev) =>
@@ -148,7 +152,7 @@ const ServicesMonitoring = () => {
       );
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
-      alert(msg.includes('permission_denied') ? 'Permission denied. Run as root to change service startup.' : msg);
+      setStartupError(msg);
     }
   };
 
@@ -221,6 +225,7 @@ const ServicesMonitoring = () => {
         <div>
           {servicesLoading && <div style={{ color: '#94a3b8', fontSize: '14px' }}>Loading services…</div>}
           {servicesError && <ErrorBox msg={servicesError} />}
+          {startupError && <ErrorBox msg={`Startup change failed: ${startupError}`} />}
 
           {!servicesLoading && !servicesError && (
             <>
@@ -252,7 +257,7 @@ const ServicesMonitoring = () => {
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
                     {svcs.map((s) => (
-                      <FeaturedCard key={s.name} service={s} onToggleStartup={handleToggleStartup} />
+                      <FeaturedCard key={s.name} service={s} disabled={!privilegedAvailable} onToggleStartup={handleToggleStartup} />
                     ))}
                   </div>
                 </div>
@@ -298,7 +303,7 @@ const ServicesMonitoring = () => {
                         <StateBadge active={s.activeState} sub={s.subState} />
                       </td>
                       <td style={{ padding: '8px 12px' }}>
-                        <Toggle enabled={s.enabledAtStartup} onChange={() => handleToggleStartup(s.name, s.enabledAtStartup)} />
+                        <Toggle enabled={s.enabledAtStartup} disabled={!privilegedAvailable} onChange={() => handleToggleStartup(s.name, s.enabledAtStartup)} />
                       </td>
                     </tr>
                   ))}
@@ -358,9 +363,11 @@ const ServicesMonitoring = () => {
 // ---------------------------------------------------------------------------
 const FeaturedCard = ({
   service,
+  disabled,
   onToggleStartup,
 }: {
   service: ServiceInfo;
+  disabled: boolean;
   onToggleStartup: (name: string, current: boolean) => void;
 }) => {
   const known = matchKnown(service.name)!;
@@ -431,11 +438,13 @@ const FeaturedCard = ({
       {/* Startup toggle */}
       <button
         onClick={() => onToggleStartup(service.name, service.enabledAtStartup)}
-        title={service.enabledAtStartup ? 'Disable at startup' : 'Enable at startup'}
+        disabled={disabled}
+        title={disabled ? 'The privileged service is unavailable' : service.enabledAtStartup ? 'Disable at startup' : 'Enable at startup'}
         style={{
           width: '30px', height: '16px', borderRadius: '8px',
           background: service.enabledAtStartup ? '#6366f1' : '#374151',
-          border: 'none', cursor: 'pointer', position: 'relative',
+          border: 'none', cursor: disabled ? 'not-allowed' : 'pointer', position: 'relative',
+          opacity: disabled ? 0.5 : 1,
         }}
       >
         <span style={{
@@ -480,13 +489,16 @@ const StateBadge = ({ active, sub }: { active: string; sub: string }) => {
   );
 };
 
-const Toggle = ({ enabled, onChange }: { enabled: boolean; onChange: () => void }) => (
+const Toggle = ({ enabled, disabled = false, onChange }: { enabled: boolean; disabled?: boolean; onChange: () => void }) => (
   <button
     onClick={onChange}
+    disabled={disabled}
+    title={disabled ? 'The privileged service is unavailable' : undefined}
     style={{
       width: '36px', height: '20px', borderRadius: '10px',
       background: enabled ? '#6366f1' : '#374151',
-      border: 'none', cursor: 'pointer', position: 'relative', transition: 'background 0.2s',
+      border: 'none', cursor: disabled ? 'not-allowed' : 'pointer', position: 'relative', transition: 'background 0.2s',
+      opacity: disabled ? 0.5 : 1,
     }}
   >
     <span style={{

@@ -3,8 +3,9 @@ import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import { Bell, Menu, Minus, X, Shield } from 'lucide-react';
 import { useSecurityStore } from '../store/useSecurityStore';
-import { getDashboardStatus } from '../hooks/useBackend';
+import { getDashboardStatus, getBackendReadiness } from '../hooks/useBackend';
 import StatusBar from './StatusBar';
+import BackendStatusBanner from './BackendStatusBanner';
 
 const Shell = () => {
   const store = useSecurityStore();
@@ -18,10 +19,14 @@ const Shell = () => {
   }, []);
 
   useEffect(() => {
-    const fetch = () =>
+    const fetch = () => {
       getDashboardStatus()
         .then(store.setDashboardStatus)
         .catch(() => {});
+      getBackendReadiness()
+        .then(store.setBackendReadiness)
+        .catch(() => {});
+    };
     fetch();
     const id = setInterval(fetch, 30_000);
     return () => clearInterval(id);
@@ -64,11 +69,18 @@ const Shell = () => {
         <Sidebar />
         <div className="flex-1 flex flex-col overflow-hidden relative bg-[#181d28]">
           <div className={`flex-1 overflow-auto relative ${isDashboard ? 'p-5' : 'p-7'}`}>
+            <BackendStatusBanner />
             <Outlet />
           </div>
           <StatusBar
             firewallEnabled={store.firewallEnabled}
+            firewallStatusKnown={store.firewallStatusKnown}
             vpnConnected={store.vpnConnected}
+            backendAvailable={
+              !store.backendReadiness ||
+              store.backendReadiness.state === 'ready' ||
+              store.backendReadiness.state === 'degraded'
+            }
             deviceCount={store.dashboardStatus?.activeDeviceCount ?? 0}
             threatCount={store.dashboardStatus?.highAlertCount ?? 0}
           />

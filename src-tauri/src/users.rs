@@ -41,7 +41,7 @@ pub fn parse_passwd_line(line: &str) -> Option<SystemUser> {
 
 /// Parse `lastlog` output into a map of username → last-login string.
 /// Lines look like:
-/// ```
+/// ```text
 /// Username         Port     From             Latest
 /// root             pts/0    192.168.1.1      Wed Jan  1 00:00:00 +0000 2025
 /// daemon                                     **Never logged in**

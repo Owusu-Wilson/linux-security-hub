@@ -66,7 +66,7 @@ fn write_manifest(app: &AppHandle, entries: &[QuarantineEntry]) -> Result<(), St
 /// Parse the final summary block of a `clamscan` run.
 ///
 /// Returns `(scanned_count, threats)`.  The summary lines look like:
-/// ```
+/// ```text
 /// Infected files: 2
 /// Scanned files: 1234
 /// ```

@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build && npm run build:helper",
     "frontendDist": "../dist"
   },
   "app": {
@@ -48,23 +48,27 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
-  },
-  "plugins": {
-    "shell": {
-      "open": true,
-      "sidecar": false,
-      "scope": [
-        { "name": "arp", "cmd": "arp", "args": true },
-        { "name": "ip", "cmd": "ip", "args": true },
-        { "name": "ss", "cmd": "ss", "args": true },
-        { "name": "ufw", "cmd": "ufw", "args": true },
-        { "name": "find", "cmd": "find", "args": true },
-        { "name": "clamscan", "cmd": "clamscan", "args": true },
-        { "name": "systemctl", "cmd": "systemctl", "args": true },
-        { "name": "nmcli", "cmd": "nmcli", "args": true },
-        { "name": "lastlog", "cmd": "lastlog", "args": true }
-      ]
+    ],
+    "linux": {
+      "deb": {
+        "depends": [
+          "ufw",
+          "iptables",
+          "network-manager",
+          "wireguard-tools",
+          "iproute2"
+        ],
+        "files": {
+          "/usr/libexec/linux-security-hubd": "../packaging/build/linux-security-hubd",
+          "/lib/systemd/system/linux-security-hub.service": "../packaging/systemd/linux-security-hub.service",
+          "/usr/share/linux-security-hub/defaults/access.json": "../packaging/debian/access.json",
+          "/usr/share/linux-security-hub/defaults/services.allow": "../packaging/debian/services.allow",
+          "/usr/share/doc/linux-security-hub/privileged-service.md": "../docs/privileged-service.md"
+        },
+        "postInstallScript": "../packaging/debian/postinst",
+        "preRemoveScript": "../packaging/debian/prerm",
+        "postRemoveScript": "../packaging/debian/postrm"
+      }
     }
   }
 }

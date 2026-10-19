@@ -20,6 +20,7 @@ import {
   getNetworkUsage,
 } from '../hooks/useBackend';
 import { useSecurityStore } from '../store/useSecurityStore';
+import { usePrivilegedAvailable } from '../hooks/usePrivilegedAvailable';
 import ErrorBanner from '../components/ErrorBanner';
 import DevicesPanel from '../components/network/DevicesPanel';
 import ConnectionsPanel from '../components/network/ConnectionsPanel';
@@ -44,7 +45,14 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode }[] = [
 ];
 
 const NetworkSecurity = () => {
-  const { firewallEnabled, setFirewallEnabled, setError, clearError } = useSecurityStore();
+  const {
+    firewallEnabled,
+    firewallStatusKnown,
+    setFirewallEnabled,
+    setError,
+    clearError,
+  } = useSecurityStore();
+  const privilegedAvailable = usePrivilegedAvailable();
   const [activeTab, setActiveTab] = useState<Tab>('devices');
 
   const [networkInfo, setNetworkInfo] = useState<NetworkInfo | null>(null);
@@ -63,9 +71,9 @@ const NetworkSecurity = () => {
     try {
       const [info, devs, conns, openPorts, dnsList, dnsStat, usage] = await Promise.all([
         getNetworkInfo().catch(() => null),
-        getNetworkDevices(),
-        getActiveConnections(),
-        getOpenPorts(),
+        getNetworkDevices().catch(() => []),
+        getActiveConnections().catch(() => []),
+        getOpenPorts().catch(() => []),
         getDnsBlockList().catch(() => []),
         getDnsBlockStats().catch(() => null),
         getNetworkUsage().catch(() => null),
@@ -93,6 +101,7 @@ const NetworkSecurity = () => {
     try {
       const result = await toggleFirewall(!firewallEnabled);
       setFirewallEnabled(result.enabled);
+      clearError('network-firewall');
     } catch (err) {
       setError('network-firewall', String(err));
     } finally {
@@ -164,7 +173,7 @@ const NetworkSecurity = () => {
     try {
       const stats = await setupDnsPrivileges();
       setDnsStats(stats);
-      setDnsNeedsSetup(false);
+      setDnsNeedsSetup(stats.needsSetup);
       const list = await getDnsBlockList();
       setDnsBlockList(list);
       clearError('network-dns');
@@ -220,7 +229,9 @@ const NetworkSecurity = () => {
         {activeTab === 'firewall' && (
           <FirewallPanel
             firewallEnabled={firewallEnabled}
+            firewallStatusKnown={firewallStatusKnown}
             firewallToggling={firewallToggling}
+            disabled={!privilegedAvailable}
             onToggle={handleFirewallToggle}
           />
         )}
@@ -229,6 +240,7 @@ const NetworkSecurity = () => {
             dnsBlockList={dnsBlockList}
             dnsStats={dnsStats}
             dnsNeedsSetup={dnsNeedsSetup}
+            privilegedAvailable={privilegedAvailable}
             onSetup={handleSetupDns}
             onAdd={handleAddDomain}
             onRemove={handleRemoveDomain}

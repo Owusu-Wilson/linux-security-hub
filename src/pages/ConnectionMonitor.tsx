@@ -1,11 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getAlerts, acknowledgeAlert } from '../hooks/useBackend';
+import { usePrivilegedAvailable } from '../hooks/usePrivilegedAvailable';
 import type { Alert } from '../types';
 
 type ConnectionAlert = Alert & { acknowledged: boolean };
 
 const ConnectionMonitor = () => {
+  const privilegedAvailable = usePrivilegedAvailable();
   const [events, setEvents] = useState<ConnectionAlert[]>([]);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -92,10 +94,10 @@ const ConnectionMonitor = () => {
         <div style={{
           display: 'flex', gap: '8px', padding: '6px 12px',
           background: '#1a1f2e', borderRadius: '8px', border: '1px solid #2d3748',
-          alignItems: 'center', fontSize: '12px', color: '#22c55e',
+          alignItems: 'center', fontSize: '12px', color: privilegedAvailable ? '#22c55e' : '#f59e0b',
         }}>
-          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', display: 'inline-block' }} />
-          Monitoring Active
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: privilegedAvailable ? '#22c55e' : '#f59e0b', display: 'inline-block' }} />
+          {privilegedAvailable ? 'Monitoring Active' : 'Monitoring Unavailable'}
         </div>
       </div>
 

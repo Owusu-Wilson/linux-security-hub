@@ -9,6 +9,7 @@ interface Props {
   dnsBlockList: DnsBlockEntry[];
   dnsStats: DnsBlockStats | null;
   dnsNeedsSetup: boolean;
+  privilegedAvailable: boolean;
   onSetup: () => void;
   onAdd: (domain: string, category: string) => Promise<void>;
   onRemove: (domain: string) => Promise<void>;
@@ -21,7 +22,7 @@ interface Props {
 const CATEGORIES = ['all', 'ads', 'malware', 'tracking', 'social', 'nsfw', 'custom'] as const;
 
 const DnsPanel = ({
-  dnsBlockList, dnsStats, dnsNeedsSetup,
+  dnsBlockList, dnsStats, dnsNeedsSetup, privilegedAvailable,
   onSetup, onAdd, onRemove, onSetEntryEnabled,
   onToggleCategory, onImport, onFilterChange,
 }: Props) => {
@@ -132,15 +133,23 @@ const DnsPanel = ({
             <ShieldCheck size={24} />
           </div>
           <div className="net-dns-onboarding-body">
-            <h3 className="net-dns-onboarding-title">Set Up DNS Blocking</h3>
+            <h3 className="net-dns-onboarding-title">
+              {privilegedAvailable ? 'Set Up DNS Blocking' : 'DNS Blocking Unavailable'}
+            </h3>
             <p className="net-dns-onboarding-text">
-              DNS blocking writes to <code>/etc/hosts</code> to block domains.
-              Click below to make it writable once — after that, blocking works silently.
+              {dnsStats?.unavailableReason
+                ? `The privileged service could not confirm access to /etc/hosts (${dnsStats.unavailableReason}). An administrator must install or start linux-security-hub.service and enroll this account.`
+                : 'DNS blocking updates only the application-managed block in /etc/hosts through the privileged service. Enable it to seed the default blocklist and apply the managed entries.'}
             </p>
           </div>
-          <button className="net-btn-primary" onClick={onSetup} disabled={adding}>
+          <button
+            className="net-btn-primary"
+            onClick={onSetup}
+            disabled={adding || !privilegedAvailable}
+            title={!privilegedAvailable ? 'The privileged service is unavailable' : undefined}
+          >
             <ShieldCheck size={14} />
-            {adding ? 'Setting up...' : 'Enable DNS Blocking'}
+            {adding ? 'Setting up...' : privilegedAvailable ? 'Enable DNS Blocking' : 'Service Unavailable'}
           </button>
         </div>
       )}
@@ -169,7 +178,7 @@ const DnsPanel = ({
               <button
                 className={`net-toggle net-toggle--small ${cat.enabled ? 'net-toggle--on' : 'net-toggle--off'}`}
                 onClick={() => handleToggleCategory(cat.id, !cat.enabled)}
-                disabled={toggling === cat.id}
+                disabled={toggling === cat.id || !privilegedAvailable}
                 aria-pressed={cat.enabled}
                 title={cat.enabled ? 'Disable category' : 'Enable category'}
               >
@@ -189,14 +198,14 @@ const DnsPanel = ({
             value={newDomain}
             onChange={(e) => setNewDomain(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleAdd()}
-            disabled={adding}
+            disabled={adding || !privilegedAvailable}
             aria-label="Domain to block"
           />
           <select
             className="net-select"
             value={newCategory}
             onChange={(e) => setNewCategory(e.target.value)}
-            disabled={adding}
+            disabled={adding || !privilegedAvailable}
             aria-label="Category"
           >
             <option value="custom">Custom</option>
@@ -209,7 +218,7 @@ const DnsPanel = ({
           <button
             className="net-btn-primary"
             onClick={handleAdd}
-            disabled={adding || !newDomain.trim()}
+            disabled={adding || !privilegedAvailable || !newDomain.trim()}
           >
             <Plus size={14} />
             Add
@@ -219,8 +228,8 @@ const DnsPanel = ({
           <button
             className="net-btn-secondary"
             onClick={onImport}
-            disabled={adding}
-            title="Import built-in curated blocklists"
+            disabled={adding || !privilegedAvailable}
+            title={privilegedAvailable ? 'Import built-in curated blocklists' : 'The privileged service is unavailable'}
           >
             <Download size={14} />
             Import Blocklists
@@ -244,7 +253,7 @@ const DnsPanel = ({
           <button
             className="net-btn-primary"
             onClick={handleBulkDelete}
-            disabled={bulkProcessing}
+            disabled={bulkProcessing || !privilegedAvailable}
             style={{ background: '#991b1b', borderColor: '#991b1b' }}
           >
             <Trash2 size={13} />
@@ -253,7 +262,7 @@ const DnsPanel = ({
           <button
             className="net-btn-secondary"
             onClick={handleBulkPause}
-            disabled={bulkProcessing}
+            disabled={bulkProcessing || !privilegedAvailable}
           >
             <Pause size={13} />
             Pause
@@ -261,7 +270,7 @@ const DnsPanel = ({
           <button
             className="net-btn-secondary"
             onClick={handleBulkResume}
-            disabled={bulkProcessing}
+            disabled={bulkProcessing || !privilegedAvailable}
           >
             <Play size={13} />
             Resume
@@ -356,6 +365,7 @@ const DnsPanel = ({
                     onClick={() => onRemove(entry.domain)}
                     title={`Remove ${entry.domain}`}
                     aria-label={`Remove ${entry.domain}`}
+                    disabled={!privilegedAvailable}
                   >
                     <Trash2 size={14} />
                   </button>
