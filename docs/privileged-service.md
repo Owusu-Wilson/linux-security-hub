@@ -229,7 +229,7 @@ Integration tests use temporary directories and never touch the real
 npm run tauri -- build --bundles deb
 ```
 
-The package contains the helper at `/usr/libexec/linux-security-hubd`, the unit
+The package contains the helper at `/usr/sbin/linux-security-hubd`, the unit
 at `/lib/systemd/system/linux-security-hub.service`, and default-deny policy
 templates under `/usr/share/linux-security-hub/defaults`. Real lifecycle
 verification belongs in a disposable VM; see `scripts/test-package-vm.md`.

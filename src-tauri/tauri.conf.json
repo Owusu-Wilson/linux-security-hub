@@ -59,7 +59,7 @@
           "iproute2"
         ],
         "files": {
-          "/usr/libexec/linux-security-hubd": "../packaging/build/linux-security-hubd",
+          "/usr/sbin/linux-security-hubd": "../packaging/build/linux-security-hubd",
           "/lib/systemd/system/linux-security-hub.service": "../packaging/systemd/linux-security-hub.service",
           "/usr/share/linux-security-hub/defaults/access.json": "../packaging/debian/access.json",
           "/usr/share/linux-security-hub/defaults/services.allow": "../packaging/debian/services.allow",

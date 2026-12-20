@@ -3,7 +3,7 @@ use crate::types::{ActiveConnection, DnsBlockEntry, DnsBlockStats, FirewallStatu
 use rusqlite::Connection;
 use chrono::Utc;
 use oui_data::lookup;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::process::Command;
 use tauri::{AppHandle, Manager};
@@ -684,6 +684,37 @@ pub async fn set_dns_entry_enabled(
         }
         apply_domains(enabled_domains(&entries))?;
         db::set_dns_entry_enabled(&conn, &domain, enabled)
+            .map_err(|e| format!("db_error:{e}"))?;
+        load_entries(&conn)
+    })
+    .await
+    .map_err(|e| format!("join_error:{e}"))?
+}
+
+/// Pause or resume many entries in one system apply. The per-entry command
+/// below re-applies the whole blocklist for every item; using it in a loop
+/// made bulk pause/resume slow and could leave a partial state on failure.
+#[tauri::command]
+pub async fn set_dns_entries_enabled(
+    app: AppHandle,
+    domains: Vec<String>,
+    enabled: bool,
+) -> Result<Vec<DnsBlockEntry>, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<db::DbState>();
+        let conn = state.0.lock().map_err(|e| format!("db_lock_error:{e}"))?;
+        let wanted: HashSet<String> = domains.iter().cloned().collect();
+        let mut entries = load_entries(&conn)?;
+        for entry in entries
+            .iter_mut()
+            .filter(|entry| wanted.contains(&entry.domain))
+        {
+            entry.enabled = enabled;
+        }
+        // Apply first: the database must not claim a state the privileged
+        // service rejected.
+        apply_domains(enabled_domains(&entries))?;
+        db::set_dns_entries_enabled(&conn, &domains, enabled)
             .map_err(|e| format!("db_error:{e}"))?;
         load_entries(&conn)
     })

@@ -18,8 +18,8 @@ if [ "$1" = "configure" ]; then
         chmod 0600 "/etc/linux-security-hub/$name"
     done
 
-    chown root:root /usr/libexec/linux-security-hubd
-    chmod 0755 /usr/libexec/linux-security-hubd
+    chown root:root /usr/sbin/linux-security-hubd
+    chmod 0755 /usr/sbin/linux-security-hubd
 
     if command -v deb-systemd-helper >/dev/null 2>&1; then
         deb-systemd-helper enable linux-security-hub.service >/dev/null 2>&1 || true
@@ -36,7 +36,14 @@ if [ "$1" = "configure" ]; then
         fi
     fi
 
+    if [ -d /run/systemd/system ] && ! systemctl --system is-active --quiet linux-security-hub.service; then
+        echo "linux-security-hub.service is not running." >&2
+        echo "Inspect it with: systemctl status linux-security-hub.service" >&2
+        echo "and: journalctl -u linux-security-hub.service" >&2
+    fi
+
     echo "Linux Security Hub installed with deny-all privileged access." >&2
+    echo "Until an account is enrolled the app shows 'unauthorized' and privileged controls stay disabled." >&2
     echo "Enroll an account explicitly: sudo linux-security-hubd --enroll-user <name>" >&2
 fi
 

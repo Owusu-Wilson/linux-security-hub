@@ -15,6 +15,7 @@ import {
   addDnsBlockEntry,
   removeDnsBlockEntry,
   setDnsEntryEnabled,
+  setDnsEntriesEnabled,
   toggleDnsCategory,
   importDnsBlocklist,
   getNetworkUsage,
@@ -145,6 +146,8 @@ const NetworkSecurity = () => {
     }
   };
 
+  // Returns whether the change succeeded so callers can keep the selection
+  // (and show it as failed) instead of clearing it as if everything worked.
   const handleSetEntryEnabled = async (domain: string, enabled: boolean) => {
     try {
       const list = await setDnsEntryEnabled(domain, enabled);
@@ -152,8 +155,24 @@ const NetworkSecurity = () => {
       const stats = await getDnsBlockStats();
       setDnsStats(stats);
       clearError('network-dns');
+      return true;
     } catch (err) {
       setError('network-dns', String(err));
+      return false;
+    }
+  };
+
+  const handleSetEntriesEnabled = async (domains: string[], enabled: boolean) => {
+    try {
+      const list = await setDnsEntriesEnabled(domains, enabled);
+      setDnsBlockList(list);
+      const stats = await getDnsBlockStats();
+      setDnsStats(stats);
+      clearError('network-dns');
+      return true;
+    } catch (err) {
+      setError('network-dns', String(err));
+      return false;
     }
   };
 
@@ -175,16 +194,6 @@ const NetworkSecurity = () => {
       setDnsStats(stats);
       setDnsNeedsSetup(stats.needsSetup);
       const list = await getDnsBlockList();
-      setDnsBlockList(list);
-      clearError('network-dns');
-    } catch (err) {
-      setError('network-dns', String(err));
-    }
-  };
-
-  const handleFilterChange = async (cat: string) => {
-    try {
-      const list = await getDnsBlockList(cat === 'all' ? undefined : cat);
       setDnsBlockList(list);
       clearError('network-dns');
     } catch (err) {
@@ -246,8 +255,8 @@ const NetworkSecurity = () => {
             onRemove={handleRemoveDomain}
             onToggleCategory={handleToggleCategory}
             onSetEntryEnabled={handleSetEntryEnabled}
+            onSetEntriesEnabled={handleSetEntriesEnabled}
             onImport={handleImportBlocklist}
-            onFilterChange={handleFilterChange}
           />
         )}
         {activeTab === 'usage' && (

@@ -2,11 +2,11 @@
 Description=Linux Security Hub privileged helper
 Documentation=file:/usr/share/doc/linux-security-hub/privileged-service.md
 After=local-fs.target network.target
-ConditionPathExists=/usr/libexec/linux-security-hubd
+ConditionPathExists=/usr/sbin/linux-security-hubd
 
 [Service]
 Type=exec
-ExecStart=/usr/libexec/linux-security-hubd
+ExecStart=/usr/sbin/linux-security-hubd
 User=root
 Group=root
 Restart=on-failure

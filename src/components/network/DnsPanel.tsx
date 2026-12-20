@@ -13,18 +13,18 @@ interface Props {
   onSetup: () => void;
   onAdd: (domain: string, category: string) => Promise<void>;
   onRemove: (domain: string) => Promise<void>;
-  onSetEntryEnabled: (domain: string, enabled: boolean) => Promise<void>;
+  onSetEntryEnabled: (domain: string, enabled: boolean) => Promise<boolean>;
+  onSetEntriesEnabled: (domains: string[], enabled: boolean) => Promise<boolean>;
   onToggleCategory: (category: string, enabled: boolean) => Promise<void>;
   onImport: () => Promise<void>;
-  onFilterChange: (cat: string) => Promise<void>;
 }
 
 const CATEGORIES = ['all', 'ads', 'malware', 'tracking', 'social', 'nsfw', 'custom'] as const;
 
 const DnsPanel = ({
   dnsBlockList, dnsStats, dnsNeedsSetup, privilegedAvailable,
-  onSetup, onAdd, onRemove, onSetEntryEnabled,
-  onToggleCategory, onImport, onFilterChange,
+  onSetup, onAdd, onRemove, onSetEntryEnabled, onSetEntriesEnabled,
+  onToggleCategory, onImport,
 }: Props) => {
   const [adding, setAdding] = useState(false);
   const [toggling, setToggling] = useState<string | null>(null);
@@ -33,14 +33,23 @@ const DnsPanel = ({
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkProcessing, setBulkProcessing] = useState(false);
+  const [rowBusy, setRowBusy] = useState<string | null>(null);
 
-  const allSelected = dnsBlockList.length > 0 && selected.size === dnsBlockList.length;
+  // Filtering stays client-side so that pausing/resuming an entry never swaps
+  // the table back to the full list while a category tab is active.
+  const visibleEntries =
+    categoryFilter === 'all'
+      ? dnsBlockList
+      : dnsBlockList.filter((e) => e.category === categoryFilter);
+
+  const allSelected =
+    visibleEntries.length > 0 && visibleEntries.every((e) => selected.has(e.domain));
 
   const handleSelectAll = () => {
     if (allSelected) {
       setSelected(new Set());
     } else {
-      setSelected(new Set(dnsBlockList.map((e) => e.domain)));
+      setSelected(new Set(visibleEntries.map((e) => e.domain)));
     }
   };
 
@@ -68,16 +77,12 @@ const DnsPanel = ({
     }
   };
 
+  // One system apply for the whole selection; keep the selection on failure so
+  // the user can see the error and retry instead of losing what they picked.
   const handleBulkPause = async () => {
     setBulkProcessing(true);
     try {
-      for (const domain of selected) {
-        const entry = dnsBlockList.find((e) => e.domain === domain);
-        if (entry?.enabled) {
-          await onSetEntryEnabled(domain, false);
-        }
-      }
-      clearSelection();
+      if (await onSetEntriesEnabled([...selected], false)) clearSelection();
     } finally {
       setBulkProcessing(false);
     }
@@ -86,15 +91,18 @@ const DnsPanel = ({
   const handleBulkResume = async () => {
     setBulkProcessing(true);
     try {
-      for (const domain of selected) {
-        const entry = dnsBlockList.find((e) => e.domain === domain);
-        if (entry && !entry.enabled) {
-          await onSetEntryEnabled(domain, true);
-        }
-      }
-      clearSelection();
+      if (await onSetEntriesEnabled([...selected], true)) clearSelection();
     } finally {
       setBulkProcessing(false);
+    }
+  };
+
+  const handleRowToggle = async (entry: DnsBlockEntry) => {
+    setRowBusy(entry.domain);
+    try {
+      await onSetEntryEnabled(entry.domain, !entry.enabled);
+    } finally {
+      setRowBusy(null);
     }
   };
 
@@ -119,10 +127,9 @@ const DnsPanel = ({
     }
   };
 
-  const handleFilterChange = async (cat: string) => {
+  const handleFilterChange = (cat: string) => {
     setCategoryFilter(cat);
     setSelected(new Set());
-    await onFilterChange(cat);
   };
 
   return (
@@ -324,13 +331,13 @@ const DnsPanel = ({
             </tr>
           </thead>
           <tbody>
-            {dnsBlockList.length === 0 ? (
+            {visibleEntries.length === 0 ? (
               <tr><td colSpan={6} className="net-empty">
                 {dnsStats && dnsStats.totalBlocked === 0
                   ? 'No blocked domains. Import a blocklist to get started.'
                   : 'No domains in this category.'}
               </td></tr>
-            ) : dnsBlockList.map((entry) => (
+            ) : visibleEntries.map((entry) => (
               <tr
                 key={entry.domain}
                 className={!entry.enabled ? 'net-row-disabled' : ''}
@@ -359,7 +366,16 @@ const DnsPanel = ({
                 <td className="net-muted">
                   {entry.addedAt ? new Date(entry.addedAt).toLocaleDateString() : '—'}
                 </td>
-                <td onClick={(e) => e.stopPropagation()}>
+                <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
+                  <button
+                    className="net-icon-btn"
+                    onClick={() => handleRowToggle(entry)}
+                    title={entry.enabled ? `Pause ${entry.domain}` : `Resume ${entry.domain}`}
+                    aria-label={entry.enabled ? `Pause ${entry.domain}` : `Resume ${entry.domain}`}
+                    disabled={!privilegedAvailable || rowBusy === entry.domain}
+                  >
+                    {entry.enabled ? <Pause size={14} /> : <Play size={14} />}
+                  </button>
                   <button
                     className="net-icon-btn net-icon-btn--danger"
                     onClick={() => onRemove(entry.domain)}

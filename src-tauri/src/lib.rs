@@ -121,6 +121,7 @@ pub fn run() {
             network::add_dns_block_entry,
             network::remove_dns_block_entry,
             network::set_dns_entry_enabled,
+            network::set_dns_entries_enabled,
             network::toggle_dns_category,
             network::import_dns_blocklist,
             network::get_network_info,

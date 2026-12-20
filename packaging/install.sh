@@ -89,10 +89,12 @@ if dpkg -s linux-security-hub >/dev/null 2>&1; then
 fi
 
 echo "install.sh: installing $DEB with dependencies" >&2
-apt-get install -y "$DEB"
+# --reinstall makes this idempotent: a dev build with the same version number
+# as the installed package would otherwise be skipped as "already newest".
+apt-get install --reinstall -y "$DEB"
 
 echo "install.sh: enrolling $USER_NAME (uid $UID_FIELD)" >&2
-if ! /usr/libexec/linux-security-hubd --enroll-user "$USER_NAME"; then
+if ! /usr/sbin/linux-security-hubd --enroll-user "$USER_NAME"; then
     echo "install.sh: installation succeeded but enrollment failed." >&2
     echo "install.sh: run 'sudo linux-security-hubd --enroll-user $USER_NAME' to retry." >&2
     exit 1

@@ -513,6 +513,24 @@ pub fn set_dns_entry_enabled(conn: &Connection, domain: &str, enabled: bool) -> 
     Ok(())
 }
 
+/// Enable or disable many domains atomically, so a bulk pause/resume can never
+/// leave the database half-updated.
+pub fn set_dns_entries_enabled(
+    conn: &Connection,
+    domains: &[String],
+    enabled: bool,
+) -> SqlResult<()> {
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut stmt =
+            tx.prepare("UPDATE dns_block_entries SET enabled = ?1 WHERE domain = ?2")?;
+        for domain in domains {
+            stmt.execute(params![enabled as i32, domain])?;
+        }
+    }
+    tx.commit()
+}
+
 pub fn delete_dns_block_entry(conn: &Connection, domain: &str) -> SqlResult<()> {
     conn.execute(
         "DELETE FROM dns_block_entries WHERE domain = ?1",
@@ -649,6 +667,43 @@ mod tests {
         let results = get_log_events_filtered(&conn, &filters, 1).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].id, "1");
+    }
+
+    #[test]
+    fn test_set_dns_entries_enabled_updates_only_listed_domains() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE dns_block_entries (
+                domain   TEXT PRIMARY KEY,
+                category TEXT NOT NULL,
+                source   TEXT NOT NULL,
+                enabled  INTEGER NOT NULL DEFAULT 1,
+                added_at TEXT NOT NULL
+            );
+            INSERT INTO dns_block_entries VALUES
+                ('a.example', 'ads', 'manual', 1, '2024-01-01'),
+                ('b.example', 'ads', 'manual', 1, '2024-01-01'),
+                ('c.example', 'ads', 'manual', 0, '2024-01-01');",
+        )
+        .unwrap();
+
+        let domains = vec!["a.example".to_string(), "c.example".to_string()];
+        set_dns_entries_enabled(&conn, &domains, false).unwrap();
+        let enabled: Vec<(String, i32)> = conn
+            .prepare("SELECT domain, enabled FROM dns_block_entries ORDER BY domain")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<SqlResult<_>>()
+            .unwrap();
+        assert_eq!(
+            enabled,
+            vec![
+                ("a.example".to_string(), 0),
+                ("b.example".to_string(), 1),
+                ("c.example".to_string(), 0),
+            ]
+        );
     }
 
     #[test]

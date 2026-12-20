@@ -35,7 +35,7 @@ Verify:
 
 - [ ] `systemctl status linux-security-hub.service` is active and the process UID is `0`.
 - [ ] `/run/linux-security-hub/control.sock` exists; the desktop user can connect.
-- [ ] `/usr/libexec/linux-security-hubd` is `root:root` and not group/world writable.
+- [ ] `/usr/sbin/linux-security-hubd` is `root:root` and not group/world writable.
 - [ ] `/etc/linux-security-hub/access.json` is `root:root`, mode `0600`, and contains `"users": []`.
 - [ ] `/etc/linux-security-hub/services.allow` is root-owned and denies every unit.
 - [ ] Launching the GUI shows the **unauthorized** banner and no password prompt.

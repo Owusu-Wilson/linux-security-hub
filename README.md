@@ -39,7 +39,7 @@ This builds the GUI, builds and stages the privileged helper, and produces a
 `.deb` containing:
 
 - the GUI;
-- `/usr/libexec/linux-security-hubd`;
+- `/usr/sbin/linux-security-hubd`;
 - `/lib/systemd/system/linux-security-hub.service`;
 - default-deny policy templates; and
 - install/remove maintainer scripts.

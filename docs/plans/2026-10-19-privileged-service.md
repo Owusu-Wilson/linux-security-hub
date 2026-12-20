@@ -155,7 +155,7 @@ Two existing defects should be addressed first:
 
 **Modify:** `src-tauri/tauri.conf.json`, `package.json`.
 
-- [ ] Build the helper for the same target architecture as the GUI and include it as `/usr/libexec/linux-security-hubd` with root ownership and no group/world write permission.
+- [ ] Build the helper for the same target architecture as the GUI and include it as `/usr/sbin/linux-security-hubd` with root ownership and no group/world write permission.
 - [ ] Package the system unit, dependency declarations and empty/default-deny authorization policy; preserve administrator policy on upgrades.
 - [ ] Configure a system service with `User=root`, `Type=exec`, fixed `ExecStart`, `Restart=on-failure`, `RuntimeDirectory=linux-security-hub` and `UMask=0077`; explicitly set the IPC socket mode separately.
 - [ ] Evaluate `NoNewPrivileges`, filesystem restrictions and capabilities against actual UFW/WireGuard/systemd needs. Enable only verified hardening; document required writable locations and capabilities.

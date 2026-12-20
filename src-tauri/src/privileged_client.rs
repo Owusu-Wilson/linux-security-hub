@@ -476,13 +476,12 @@ mod tests {
 
     #[test]
     fn missing_socket_is_reported_as_unavailable() {
-        // The daemon is not running in the test environment.
-        let error = call_blocking(Operation::Health).unwrap_err();
+        // A real daemon may be running on a developer host; the absence check
+        // must happen before calling, otherwise this panics on unwrap_err.
         if std::path::Path::new(SOCKET_PATH).exists() {
-            // A real daemon may be running on a developer host; only assert
-            // that the client returns a well-formed error or a health result.
             return;
         }
+        let error = call_blocking(Operation::Health).unwrap_err();
         assert_eq!(error.code(), "unavailable");
     }
 }

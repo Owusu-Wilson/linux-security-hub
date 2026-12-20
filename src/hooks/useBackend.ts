@@ -82,6 +82,9 @@ export const toggleDnsCategory = (category: string, enabled: boolean) =>
 export const setDnsEntryEnabled = (domain: string, enabled: boolean) =>
   invoke<DnsBlockEntry[]>('set_dns_entry_enabled', { domain, enabled });
 
+export const setDnsEntriesEnabled = (domains: string[], enabled: boolean) =>
+  invoke<DnsBlockEntry[]>('set_dns_entries_enabled', { domains, enabled });
+
 export const importDnsBlocklist = (category: string) =>
   invoke<DnsBlockStats>('import_dns_blocklist', { category });
 
